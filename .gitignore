@@ -1,0 +1,54 @@
+# OS and editors
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+*.iml
+
+# Rust (GPUI apps)
+target/
+**/*.rs.bk
+
+# Xcode and Swift (SwiftUI apps)
+xcuserdata/
+DerivedData/
+*.xcuserstate
+*.xccheckout
+*.moved-aside
+.build/
+.swiftpm/
+Packages/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Android and Gradle
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+.cxx/
+.externalNativeBuild/
+captures/
+
+# Node (Pebble tooling, scripts)
+node_modules/
+
+# Python (scripts, Pebble SDK)
+__pycache__/
+*.pyc
+.venv/
+
+# Secrets and signing material: never commit
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+keystore.properties
