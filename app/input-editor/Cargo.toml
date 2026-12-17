@@ -1,0 +1,25 @@
+[package]
+name = "hng-input-editor"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "e6676485948fa13d0c79312429eb21b8df7e4fdc" }
+serde_json = "1"
+base64 = "0.22"
+libc = "0.2"
+sha2 = "0.10"
+
+[build-dependencies]
+sha2 = "0.10"
+
+[dependencies.hng-plugins]
+git = "https://github.com/avias8/harmony-ng"
+rev = "e6676485948fa13d0c79312429eb21b8df7e4fdc"

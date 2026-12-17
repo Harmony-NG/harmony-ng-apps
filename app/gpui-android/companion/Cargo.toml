@@ -1,0 +1,33 @@
+[package]
+name = "hng-companion"
+version = "0.61.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+path = "../../gpui-ios/src/main.rs"
+
+[features]
+manual-hub-selection = []
+lab = []
+companion-only = []
+
+[dependencies]
+hng-android-platform.workspace = true
+gpui.workspace = true
+ureq.workspace = true
+hng-input-editor = { path = "../../input-editor" }
+hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "e6676485948fa13d0c79312429eb21b8df7e4fdc" }
+hng-plugins = { git = "https://github.com/avias8/harmony-ng", rev = "e6676485948fa13d0c79312429eb21b8df7e4fdc" }
+hng-desktop.workspace = true
+hng-core.workspace = true
+anyhow = "1"
+async-channel = "2"
+libc = "0.2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+unicode-segmentation = "1"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

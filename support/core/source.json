@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/avias8/harmony-ng",
+  "revision": "e6676485948fa13d0c79312429eb21b8df7e4fdc",
+  "ios_manifest_revision": "d05e9c01cf10aecca657d1f24f21008b229a5209",
+  "gpui_ios_revision": "88a071dbf3f873756ba2721d8dc150812f804d52",
+  "snapshot_blobs": {
+    "support/core/VERSION": "a2cec7aff418bbc41322af26ccbf723b04eac2f2",
+    "support/core/ota_keys.h": "92524d6b2a77ccd04e521abee665e4322a55c018",
+    "app/hub-account/src/ram/capacity.rs": "c0f746ed2dcc0601bbf98aebf6f807df4136e8f7",
+    "tests/fixtures/activity-reconnect.json": "2c73d906a69d20170678a4dea6aaeabcee943ccc",
+    "tests/fixtures/hub_ram.json": "35eac32da543b922865738ed66bed6b9eaef6d92"
+  }
+}
