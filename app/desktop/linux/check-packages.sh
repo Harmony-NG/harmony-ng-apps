@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Verify what a user downloads, outside any checkout. Mutations affect only the extracted copies.
+set -euo pipefail
+out=$(realpath "$1")
+src=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d -t 'Harmony NG Vérification.XXXXXX')
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+tar -xzf "$out/Harmony-NG-Linux-$(uname -m).tar.gz"
+deb="$out/harmony-ng-desktop-$(dpkg --print-architecture).deb"
+dpkg-deb --extract "$deb" deb
+test "$(dpkg-deb --field "$deb" Architecture)" = "$(dpkg --print-architecture)"
+version=$(dpkg-deb --field "$deb" Version)
+dpkg --compare-versions "$version" gt '0.61.0~preview1'
+dpkg --compare-versions "$version" lt '0.61.0~preview2'
+depends=$(dpkg-deb --field "$deb" Depends)
+if grep -Eq 'openssh-client|iproute2|python' <<<"$depends"; then
+    echo "Unexpected external tool dependency in $depends" >&2
+    exit 1
+fi
+desktop-file-validate deb/usr/share/applications/*.desktop
+udevadm verify deb/usr/lib/udev/rules.d/70-harmony-ng.rules
+cmp Harmony-NG/70-harmony-ng.rules deb/usr/lib/udev/rules.d/70-harmony-ng.rules
+cmp Harmony-NG/LINUX.md deb/usr/share/doc/harmony-ng-desktop/LINUX.md
+for app in harmony-ng-setup harmony-ng-companion; do
+    test -x "deb/usr/bin/$app"
+    test -s "deb/usr/share/icons/hicolor/scalable/apps/$app.svg"
+    cmp "Harmony-NG/$app" "deb/usr/bin/$app"
+    "deb/usr/bin/$app" --version
+done
+diff -qr 'Harmony-NG/Remote files' 'deb/usr/lib/harmony-ng/Remote files'
+diff -qr 'Harmony-NG/Hub files' 'deb/usr/lib/harmony-ng/Hub files'
+check=(--check-bundle --require-stock-hub)
+deb/usr/bin/harmony-ng-setup "${check[@]}"
+setup=Harmony-NG/harmony-ng-setup
+"$setup" "${check[@]}"
+reject() {
+    local rc=0
+    "$setup" "${check[@]}" || rc=$?
+    test "$rc" = 1
+}
+for flag in --require-owner-setup --require-upgrade-only; do
+    rc=0
+    "$setup" --check-bundle "$flag" || rc=$?
+    test "$rc" = 1
+done
+helper="Harmony-NG/Hub files/tools/bin/busybox"
+mv "$helper" original
+HNG_STOCK_BUSYBOX="$work/original" reject
+mv original "$helper"
+for item in 'Hub files/bin/hub_rf' 'Hub files/tools/bin/busybox' 'Hub files/kernel6/harmony-hub-rootfs.sqfs' 'Remote files/bin/remote_ui'; do
+    path="Harmony-NG/$item"
+    cp -p "$path" original
+    printf 'invalid' >> "$path"
+    reject
+    mv original "$path"
+done
+touch 'Harmony-NG/Hub files/www/extra.js'
+reject
+rm 'Harmony-NG/Hub files/www/extra.js'
+touch 'Harmony-NG/Remote files/bin/extra'
+reject
+rm 'Harmony-NG/Remote files/bin/extra'
+mv 'Harmony-NG/Hub files/VERSION' original
+reject
+mv original 'Harmony-NG/Hub files/VERSION'
+"$setup" "${check[@]}"
+for mode in --check-usb --check-remote-usb; do
+    rc=0
+    "$setup" --preview "$mode" || rc=$?
+    test "$rc" = 2
+    # Only on an isolated runner with no USB hardware attached. Both
+    # diagnostics must reach device detection in the restricted build.
+    if [[ ${HNG_TEST_NO_USB:-} == 1 ]]; then
+        rc=0
+        "$setup" "$mode" || rc=$?
+        test "$rc" = 6
+    fi
+done
+dbus-run-session -- "$src/smoke.sh" "$work/Harmony-NG" "$out/screens"

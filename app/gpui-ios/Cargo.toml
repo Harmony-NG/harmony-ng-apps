@@ -1,0 +1,59 @@
+[package]
+name = "hng-gpui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "Experiment: the Harmony-NG remote in Rust and GPUI, for iOS and macOS"
+
+# GPUI comes from avias8/gpui, branch fix/autofill-companion: upstream main (c1454b4b, Dec 16 2026) plus
+# `TextContentType` (password AutoFill on iOS), not yet proposed upstream. Go back to
+# zed-industries/gpui once it is merged there.
+#
+# Its own workspace: GPUI needs the newest stable Rust (rust-toolchain.toml) and edition 2024,
+# which the app workspace (core, cli) does not.
+[workspace]
+
+[[bin]]
+name = "hng-gpui"
+path = "src/main.rs"
+
+[features]
+# Test builds can discover Hubs without contacting saved addresses on launch.
+manual-hub-selection = []
+# Android Companion-only builds omit the in-app Setup switcher.
+companion-only = []
+
+[dependencies]
+hng-input-editor = { path = "../input-editor" }
+anyhow = "1"
+async-channel = "2"
+gpui = { git = "https://github.com/avias8/gpui", rev = "88a071db" }
+gpui_platform = { git = "https://github.com/avias8/gpui", rev = "88a071db", default-features = false }
+libc = "0.2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1"
+# The remotes screen, shared with the setup app (docs/REMOTES_SCREEN.md).
+hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "e6676485948fa13d0c79312429eb21b8df7e4fdc" }
+hng-plugins = { git = "https://github.com/avias8/harmony-ng", rev = "e6676485948fa13d0c79312429eb21b8df7e4fdc" }
+# Plain HTTP and WebSocket on the local network: no TLS stack.
+ureq = { version = "3", default-features = false, features = ["json"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_platform_ios = { git = "https://github.com/avias8/gpui", rev = "88a071db" }
+# Haptics; the versions GPUI's iOS backend uses.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIFeedbackGenerator", "UIImpactFeedbackGenerator", "UIResponder", "UIView"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+hng-apple-passwords = { path = "../apple-passwords" }
+security-framework = { version = "3", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

@@ -12,6 +12,8 @@ This repository holds the apps built with [GPUI](https://gpui.rs/) and SwiftUI:
 
 It is one of the two official app projects agreed in [discussion #314](https://github.com/iranl/harmony-ng/discussions/314). The other one, the Svelte and Tauri app, has its own repository. Both get an equal place in the main README, and users pick the one that suits them.
 
+[Native apps](docs/NATIVE_APPS.md) says where each app is, how to check it and what is still to do.
+
 ## Maintainers
 
 - [avias8](https://github.com/avias8)

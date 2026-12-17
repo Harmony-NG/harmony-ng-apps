@@ -18,6 +18,9 @@ DerivedData/
 *.xccheckout
 *.moved-aside
 .build/
+.build-*/
+*.app/
+*.xcarchive/
 .swiftpm/
 Packages/
 *.ipa
