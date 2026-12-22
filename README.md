@@ -10,7 +10,7 @@ This repository holds the apps built with [GPUI](https://gpui.rs/) and SwiftUI:
 - Android
 - Pebble
 
-It is one of the two official app projects agreed in [discussion #314](https://github.com/Harmony-NG/harmony-ng/discussions/314). The other one, the Svelte and Tauri app, has its own repository. Both get an equal place in the main README, and users pick the one that suits them.
+It is one of the two official app projects agreed in [discussion #314](https://github.com/Harmony-NG/harmony-ng/discussions/314). The other one, the Svelte and Tauri app, has its own repository: [harmony-ng-tauri](https://github.com/Harmony-NG/harmony-ng-tauri). Both get an equal place in the main README, and users pick the one that suits them.
 
 ## Maintainers
 
