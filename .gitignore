@@ -55,6 +55,3 @@ __pycache__/
 *.mobileprovision
 *.provisionprofile
 keystore.properties
-
-# Windows driver, license not confirmed (docs/NATIVE_APPS.md)
-support/core/rndis/

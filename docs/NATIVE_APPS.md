@@ -32,9 +32,10 @@ They are named without a link.
   have to come from the official repositories.
 - **Pictures:** the Harmony pictures are [stand-ins](../app/gpui-ios/README.md#product-images) until
   licensed ones are available.
-- **Windows driver:** the core's USB network driver for the touchscreen remotes is not included, because
-  its license is not confirmed. **Install RNDIS driver** in Setup then points to Device Manager. A
-  build with `rndis.inf` and `RNDIS.cat` in `support/core/rndis` includes it.
+- **Windows driver:** `support/core/rndis` includes `rndis.inf` (Acer/FIH) and `RNDIS.cat`
+  (Microsoft WHQL-signed, no `.sys` binaries) as a third-party artifact excluded from MIT and
+  Apache-2.0, matching the core repository, so Windows 10/11 Setup works out of the box. See
+  [support/core/rndis/README.md](../support/core/rndis/README.md).
 - **Automation:** there are no build or release workflows here yet.
 
 ## Checks

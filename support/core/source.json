@@ -10,6 +10,8 @@
     "tests/fixtures/activity-reconnect.json": "2c73d906a69d20170678a4dea6aaeabcee943ccc",
     "tests/fixtures/hub_ram.json": "35eac32da543b922865738ed66bed6b9eaef6d92",
     "support/core/update.sh": "e8aaf13fd320ae5cee55ebb08eb3f1ed3dda825f",
-    "support/core/setup_remote_driver.ps1": "310e4e52dc39bda3028684755d430711b02fb124"
+    "support/core/setup_remote_driver.ps1": "310e4e52dc39bda3028684755d430711b02fb124",
+    "support/core/rndis/rndis.inf": "37c6614e9a6e38698b90b2ac9417ebae485a40d6",
+    "support/core/rndis/RNDIS.cat": "8f714344906b060164b190f330aa5d1dde267cd7"
   }
 }

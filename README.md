@@ -53,4 +53,9 @@ These are the shared rules from [discussion #314](https://github.com/iranl/harmo
 and [app/desktop/src/text_field.rs](app/desktop/src/text_field.rs) are changed copies of a GPUI
 example by Zed Industries, under [Apache-2.0](LICENSES/Apache-2.0.txt).
 
+The Windows RNDIS driver package in [support/core/rndis](support/core/rndis) (`rndis.inf` and
+`RNDIS.cat`) is a third-party / Microsoft WHQL-signed artifact (Acer/FIH INF referencing built-in
+Windows `usb8023.sys` and `rndismp.sys`, no `.sys` binaries included). It is **not** covered by
+the MIT or Apache-2.0 licenses; see [support/core/rndis/README.md](support/core/rndis/README.md).
+
 Logitech, Harmony, and related marks are trademarks of Logitech Europe S.A. Harmony-NG is an independent community project, not affiliated with or endorsed by Logitech.

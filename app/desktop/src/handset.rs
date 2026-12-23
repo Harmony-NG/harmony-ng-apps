@@ -2113,7 +2113,8 @@ fn trim_driver_log(raw: &str) -> Option<String> {
     Some(lines[start..].join("\n"))
 }
 
-// The driver files are not in this repository: their license is not confirmed (docs/NATIVE_APPS.md).
+// Third-party/WHQL RNDIS files live in support/core/rndis (excluded from MIT/Apache-2.0).
+// Builds without them fall back to pointing the user to Device Manager.
 #[cfg(all(windows, not(rndis_driver)))]
 fn run_windows_rndis_install() -> RndisOutcome {
     RndisOutcome::Failed {
