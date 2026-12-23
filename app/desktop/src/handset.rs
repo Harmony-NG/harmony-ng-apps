@@ -2123,6 +2123,63 @@ fn run_windows_rndis_install() -> RndisOutcome {
     }
 }
 
+/// Under Program Files, where only an administrator can write.
+#[cfg(any(all(windows, rndis_driver), test))]
+const DRIVER_FOLDER: &str = "Harmony-NG Driver Setup";
+/// The elevated side's exit code when a file is not the one this Setup wrote.
+#[cfg(any(all(windows, rndis_driver), test))]
+const CHANGED_FILE: i32 = 3;
+
+/// The PowerShell command that asks for administrator rights and installs the driver from the
+/// folder `source`.
+///
+/// Every program of this user can write to `source`, also while Windows asks for permission. So
+/// the elevated side gets the checksums on its command line, reads each file once, compares it,
+/// and runs only its own copies in Program Files. Its result and log stay there as well: written
+/// to a folder of the user, a link could send them elsewhere. The next run removes them.
+#[cfg(any(all(windows, rndis_driver), test))]
+fn elevated_install(source: &str, stamp: &str, files: &[(&str, &[u8])]) -> String {
+    // PowerShell also ends a quoted string at the typographic quotes
+    let quoted = |text: &str| {
+        let mut out = String::from("'");
+        for c in text.chars() {
+            if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+                out.push(c);
+            }
+            out.push(c);
+        }
+        out + "'"
+    };
+    let list = files
+        .iter()
+        .map(|(name, data)| {
+            let sum = hng_core::remote::identity::sha256_hex(data);
+            format!("@({},'{sum}')", quoted(name))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    // No double quotes: this is one double-quoted argument. Only .NET calls before the check, and
+    // only Windows' own modules after it, because a user folder comes first in PSModulePath.
+    let elevated = format!(
+        "$ErrorActionPreference='Stop'; $env:PSModulePath=$PSHOME+'\\Modules'; \
+         $p=[Environment]::GetFolderPath('ProgramFiles')+'\\{DRIVER_FOLDER}'; \
+         if([IO.Directory]::Exists($p)){{[IO.Directory]::Delete($p,$true)}}; \
+         $o=$p+'\\{stamp}'; $h=[Security.Cryptography.SHA256]::Create(); \
+         foreach($f in @({list})){{ \
+         $b=[IO.File]::ReadAllBytes({}+'\\'+$f[0]); \
+         if([BitConverter]::ToString($h.ComputeHash($b)).Replace('-','') -ne $f[1]){{exit {CHANGED_FILE}}}; \
+         $t=$o+'\\'+$f[0]; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($t)); \
+         [IO.File]::WriteAllBytes($t,$b)}}; \
+         & ($o+'\\setup_remote_driver.ps1') -NonInteractive -ResultFile ($o+'\\result.txt') \
+         -LogFile ($o+'\\install.log'); exit $LASTEXITCODE",
+        quoted(source)
+    );
+    format!(
+        "try {{ $p = Start-Process ($PSHOME+'\\powershell.exe') -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-Command',{}) -PassThru -Wait; exit $p.ExitCode }} catch {{ exit 1223 }}",
+        quoted(&format!("\"{elevated}\""))
+    )
+}
+
 #[cfg(all(windows, rndis_driver))]
 fn run_windows_rndis_install() -> RndisOutcome {
     use std::os::windows::process::CommandExt;
@@ -2147,8 +2204,6 @@ fn run_windows_rndis_install() -> RndisOutcome {
         };
     }
     let script_path = dir.join("setup_remote_driver.ps1");
-    let result_path = dir.join("result.txt");
-    let log_path = dir.join("install.log");
     let write_err = std::fs::write(&script_path, SCRIPT)
         .err()
         .map(|e| format!("Could not write driver installer script: {e}"))
@@ -2170,12 +2225,15 @@ fn run_windows_rndis_install() -> RndisOutcome {
         };
     }
 
-    let q = |p: &std::path::Path| p.to_string_lossy().replace('\'', "''");
-    let cmd = format!(
-        "try {{ $p = Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','\"{}\"','-NonInteractive','-ResultFile','\"{}\"','-LogFile','\"{}\"') -PassThru -Wait; exit $p.ExitCode }} catch {{ exit 1223 }}",
-        q(&script_path),
-        q(&result_path),
-        q(&log_path)
+    let stamp = format!("{}-{stamp}", std::process::id());
+    let cmd = elevated_install(
+        &dir.to_string_lossy(),
+        &stamp,
+        &[
+            ("setup_remote_driver.ps1", SCRIPT),
+            (r"drivers\windows\rndis\rndis.inf", INF),
+            (r"drivers\windows\rndis\RNDIS.cat", CAT),
+        ],
     );
     let status = match std::process::Command::new("powershell.exe")
         .creation_flags(CREATE_NO_WINDOW)
@@ -2192,11 +2250,25 @@ fn run_windows_rndis_install() -> RndisOutcome {
         }
     };
 
-    let result_text = std::fs::read_to_string(&result_path).unwrap_or_default();
-    let log_excerpt = std::fs::read_to_string(&log_path)
+    let _ = std::fs::remove_dir_all(&dir);
+    if status.code() == Some(CHANGED_FILE) {
+        return RndisOutcome::Failed {
+            message: "The driver files changed before Windows could use them. Nothing was \
+                      installed. Check this computer for unwanted software, then try again."
+                .to_owned(),
+            log_excerpt: None,
+        };
+    }
+    // written by the administrator's side, where this process may only read
+    let out = std::env::var_os("ProgramFiles")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+        .join(DRIVER_FOLDER)
+        .join(&stamp);
+    let result_text = std::fs::read_to_string(out.join("result.txt")).unwrap_or_default();
+    let log_excerpt = std::fs::read_to_string(out.join("install.log"))
         .ok()
         .and_then(|s| trim_driver_log(&s));
-    let _ = std::fs::remove_dir_all(&dir);
     parse_rndis_result(&result_text, status.code(), log_excerpt)
 }
 
@@ -2407,6 +2479,30 @@ mod tests {
             }
         }
         assert_eq!(prev_step, MOVE_STEPS.len() - 1);
+    }
+
+    #[test]
+    fn the_elevated_driver_install_runs_only_checked_copies() {
+        let cmd = elevated_install(
+            r"C:\Users\O'Neil\Temp\x",
+            "7-42",
+            &[("setup_remote_driver.ps1", b"script"), (r"drivers\a.inf", b"inf")],
+        );
+        for data in [&b"script"[..], b"inf"] {
+            assert!(cmd.contains(&hng_core::remote::identity::sha256_hex(data)));
+        }
+        // nothing runs from the user's folder: it is only read
+        assert_eq!(cmd.matches("O''''Neil").count(), 1);
+        assert!(cmd.contains("ReadAllBytes(''C:\\Users\\O''''Neil"));
+        assert!(!cmd.contains("-File"));
+        // one double-quoted argument, inside one single-quoted string
+        assert_eq!(cmd.matches('"').count(), 2);
+        assert_eq!(cmd.matches('\'').count() % 2, 0);
+        assert!(cmd.len() < 8000, "{}", cmd.len());
+        // the check comes before the copy, and the copy before the run
+        let at = |text: &str| cmd.find(text).unwrap();
+        assert!(at("ComputeHash") < at("WriteAllBytes"));
+        assert!(at("WriteAllBytes") < at("& ("));
     }
 
     #[test]
