@@ -53,7 +53,7 @@ fn stopped(stop: Stop, saved: Option<PathBuf>) -> Page {
 // cleanup failed. Retain the saved path for manual recovery.
 pub(super) fn outcome(selected: Selection, result: Result<Receipt, ToolFailure>) -> Page {
     match result {
-        Ok(receipt) => Page::Saved(Arc::new(Saved { selected, receipt, temporary: true })),
+        Ok(receipt) => Page::Saved(Arc::new(Saved { selected, receipt: Some(receipt), temporary: true })),
         Err(ToolFailure::SavedWithoutCleanup { path }) => stopped(
             Stop::new("Backup verified • removal unconfirmed",
                 "Keep the TAR and its SHA-256 file. Setup couldn’t confirm removal of BusyBox from Hub memory. Stop here and check the Hub before retrying.")
@@ -75,9 +75,13 @@ fn run(mut request: Request, progress: &Arc<Mutex<String>>) -> Result<Page, Stop
     let result = match (selected.backend, request.session.as_mut()) {
         (Backend::Usb, Some(session)) => {
             selected.owner_paths()?;
-            selected
-                .target
-                .verify_usb(&status::over_usb().map_err(|e| install::usb_stop(&e))?)?;
+            if selected.target.is_lan() {
+                export::verify_selected(session, unit).map_err(backup_problem)?;
+            } else {
+                selected
+                    .target
+                    .verify_usb(&status::over_usb().map_err(|e| install::usb_stop(&e))?)?;
+            }
             let dir = unit.backup_dir(&private_root()?);
             match bundled_archiver() {
                 Some(tool) => {
@@ -139,7 +143,8 @@ impl Setup {
             cx.notify();
             return;
         }
-        let progress = Arc::new(Mutex::new("Rechecking USB and owner files".into()));
+        let label = if r.selected.target.is_lan() { "Rechecking Hub and owner files" } else { "Rechecking USB and owner files" };
+        let progress = Arc::new(Mutex::new(label.into()));
         let Some(Page::Limited(Stage::Offer(request))) = self
             .stock_backup
             .replace(Page::Limited(Stage::Working(progress.clone())))
@@ -163,7 +168,7 @@ impl Setup {
                 view.stock_backup = Some(match page {
                     Page::Saved(saved) if !view.same_selection(&saved.selected) => stopped(
                         install::identity_stop(),
-                        Some(saved.receipt.path().to_owned()),
+                        saved.receipt.as_ref().map(|r| r.path().to_owned()),
                     ),
                     other => other,
                 });
@@ -209,7 +214,7 @@ impl Setup {
                     footer(None, stop(cx))).into_any_element()
             }
             Stage::Working(progress) => step_layout(narrow, hub_illustration(HubLook::Working),
-                "Backing up settings", "Keep USB and Wi-Fi connected until Setup has checked the backup and removed the temporary tool.",
+                "Backing up settings", if self.lan_stock.is_some() { "Keep the Hub powered and connected to Ethernet until the tool is removed." } else { "Keep USB and Wi-Fi connected until Setup has checked the backup and removed the temporary tool." },
                 notice_card(theme::primary(), "Temporary BusyBox", progress.lock().unwrap_or_else(|e| e.into_inner()).clone()),
                 div()).into_any_element(),
             Stage::Stopped(problem, path) => {

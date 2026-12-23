@@ -1,8 +1,6 @@
 # Harmony-NG Setup and Companion for Android · 0.60.0
 
-[Companion ARM64 APK](https://github.com/avias8/harmony-ng/releases/download/harmony-ng-0.60.0-preview.2/Harmony-NG-Companion-0.60.0-arm64-v8a.apk) · [Companion x86_64 APK](https://github.com/avias8/harmony-ng/releases/download/harmony-ng-0.60.0-preview.2/Harmony-NG-Companion-0.60.0-x86_64.apk) · [Companion SHA-256](https://github.com/avias8/harmony-ng/releases/download/harmony-ng-0.60.0-preview.2/Android-Companion-SHA256SUMS.txt)
-
-[Setup + Companion ARM64 test APK](https://github.com/avias8/harmony-ng/releases/download/harmony-ng-0.60.0-preview.2/Harmony-NG-0.60.0-Android-test-arm64-v8a.apk) · [x86_64 test APK](https://github.com/avias8/harmony-ng/releases/download/harmony-ng-0.60.0-preview.2/Harmony-NG-0.60.0-Android-test-x86_64.apk) · [Suite SHA-256](https://github.com/avias8/harmony-ng/releases/download/harmony-ng-0.60.0-preview.2/Android-Suite-SHA256SUMS.txt) · [Privacy](PRIVACY.md)
+There is no official download yet. Build the APKs from this checkout. [Privacy](PRIVACY.md)
 
 Use ARM64 for Meta Quest 3 and most phones. The x86_64 build targets emulators and compatible devices. The minimum is Android 10 (API 29). The standalone **Companion** APKs (`io.github.avias8.harmonyng.companion`, label **Harmony-NG Companion**) omit Setup, USB host features and bundled Hub firmware for everyday control. The **Setup + Companion** test APKs (`io.github.avias8.harmonyng.android`) include the Setup wizard. All three variants (Companion, Suite and the [read-only demo](README.md)) use distinct application IDs and can coexist.
 
@@ -47,6 +45,23 @@ python tests/check_apk.py target/suite-arm64-v8a-release/Harmony-NG-0.60.0-arm64
 ```
 
 The script downloads the pinned 4.0.3 archive, verifies its digest and inventories, builds the Rust library and signs the APK. Find the APK and checksum in `target/suite-<ABI>-release`. A different signing key changes the APK digest. Distribution signing is disabled for the 4.0.3 candidate. Desktop Setup uses its separately pinned 4.0.2 runtime.
+
+## Build Companion on Linux or macOS
+
+[`companion.sh`](companion.sh) builds the Companion APK alone, without Setup. It needs the same SDK and NDK, `cargo-ndk`, and `ANDROID_HOME`.
+
+```sh
+./companion.sh                            # ARM64, for phones, tablets and Quest
+./companion.sh --abi x86_64 --lab         # an emulator, with the simulated Hub
+./companion.sh --install SERIAL
+python3 -B tests/tour.py --serial emulator-5554 --dest captures
+```
+
+[`tour.py`](tests/tour.py) opens the Lab build at phone, unfolded phone and tablet sizes against [the simulated Hub](tests/hub.py) and keeps a capture of each main screen. It changes the display size while it runs, so use an emulator. GitHub runs it on pull requests that touch the app.
+
+## Tablets and unfolded phones
+
+From 820 × 600 dp in landscape, the overview and the remote stand side by side. A portrait tablet, from 600 × 1000 dp, has the remote below the overview. [`companion/tablet.rs`](companion/tablet.rs) holds that layout. Smaller windows and phones keep one page at a time.
 
 ## Repeat the offline UI tests
 

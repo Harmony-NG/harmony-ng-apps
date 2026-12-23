@@ -8,6 +8,12 @@ use hng_core::hub::account;
 use hng_core::hub::find::FoundHub;
 use hng_core::hub::reset_auth::ResetAction;
 use hng_core::hub::system::Mode;
+use hng_core::hub::unit_id::UnitId;
+
+#[cfg(desktop_owner)]
+mod desktop_start;
+#[cfg(desktop_owner)]
+pub(super) use desktop_start::StartScan;
 
 /// The steps of the update and the recovery.
 pub const HUB: usize = 0;
@@ -67,8 +73,15 @@ pub enum Recovery {
 
 pub struct MaintainStep {
     pub address: Entity<TextField>,
+    /// A manual address belongs to the user. A scan must never replace it.
+    manual_address: bool,
     /// The Harmony-NG Hubs that answered on the network; `None` while the app asks.
     pub nearby: Option<Vec<FoundHub>>,
+    usb_unit: Option<UnitId>,
+    #[cfg(desktop_owner)]
+    pub(super) usb_identity: Option<hng_core::hub_ssh::UsbIdentity>,
+    #[cfg(desktop_owner)]
+    pub(super) usb_approval: Option<owner_files::usb::Approval>,
     /// The question on the network, while it runs.
     pub finding: Option<Task<()>>,
     pub looking: bool,
@@ -102,9 +115,30 @@ pub struct MaintainStep {
 
 impl MaintainStep {
     pub fn new(cx: &mut Context<Setup>) -> Self {
+        let address = cx.new(|cx| TextField::new("Address", "For example 192.168.1.50", cx));
+        if USB_PICKER {
+            let mut previous = String::new();
+            cx.observe(&address, move |view, field, cx| {
+                let value = field.read(cx).text().trim();
+                if previous != value {
+                    previous = value.to_owned();
+                    if view.step == HUB && view.maintain.manual_address {
+                        view.clear_picker_problem();
+                    }
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         Self {
-            address: cx.new(|cx| TextField::new("Address", "For example 192.168.1.50", cx)),
+            address,
+            manual_address: false,
             nearby: None,
+            usb_unit: None,
+            #[cfg(desktop_owner)]
+            usb_identity: None,
+            #[cfg(desktop_owner)]
+            usb_approval: None,
             finding: None,
             looking: false,
             problem: None,
@@ -128,8 +162,7 @@ impl MaintainStep {
             reset_password: cx
                 .new(|cx| TextField::new("New Hub password", text::PASSWORD_HINT, cx).password()),
             reset_confirm: cx.new(|cx| {
-                TextField::new("Confirm new Hub password", text::PASSWORD_AGAIN_HINT, cx)
-                    .password()
+                TextField::new("Confirm new Hub password", text::PASSWORD_AGAIN_HINT, cx).password()
             }),
             reset_problem: None,
             run: InstallStep::default(),
@@ -206,18 +239,35 @@ impl Setup {
         if self.copying_stock() || self.flashing_stock_fw() {
             return;
         }
+        #[cfg(desktop_owner)]
+        {
+            self.start_choice = None;
+            self.start_scan = Default::default();
+            self.managed_hub = None;
+            self.maintain.usb_identity = None;
+        }
         self.stock_backup = None;
         self.stock_fw = None;
+        self.lan_install = None;
+        self.lan_stock = None;
         self.backup_approval = None;
         self.backup_rehearsal = None;
+        #[cfg(desktop_pick)]
+        self.owner_pick.reset();
         #[cfg(target_os = "android")]
         {
             self.mobile.review_recovery = false;
             self.mobile.recovery_message = None;
-            self.maintain.reset_password.update(cx, |field, cx| field.set_text("", cx));
-            self.maintain.reset_confirm.update(cx, |field, cx| field.set_text("", cx));
+            self.maintain
+                .reset_password
+                .update(cx, |field, cx| field.set_text("", cx));
+            self.maintain
+                .reset_confirm
+                .update(cx, |field, cx| field.set_text("", cx));
         }
         self.disconnect_accounts(cx);
+        self.maintain.finding = None;
+        self.clear_upgrade_wifi(cx);
         if self.upgrade.take().is_some() {
             self.plugins.session = None;
             self.remotes.session = None;
@@ -239,6 +289,21 @@ impl Setup {
     }
 
     pub fn begin(&mut self, flow: Flow, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_for(flow, None, window, cx);
+    }
+
+    fn begin_for(
+        &mut self,
+        flow: Flow,
+        selected: Option<HubChoice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(desktop_owner)]
+        {
+            self.start_scan = Default::default();
+            self.managed_hub = None;
+        }
         #[cfg(target_os = "android")]
         {
             self.mobile.recovery_message = None;
@@ -247,6 +312,8 @@ impl Setup {
         self.gear = None;
         self.gear_start = false;
         self.gear_demo = None;
+        #[cfg(desktop_pick)]
+        self.owner_pick.reset();
         if (cfg!(feature = "upgrade-only") && flow == Flow::Install)
             || (cfg!(feature = "existing-hub") && flow == Flow::Recover)
         {
@@ -255,6 +322,7 @@ impl Setup {
         self.disconnect_accounts(cx);
         self.flow = Some(flow);
         self.step = 0;
+        self.maintain.nearby = None;
         #[cfg(desktop_owner)]
         if matches!(flow, Flow::Update | Flow::Recover) {
             self.reset_owner(cx);
@@ -268,18 +336,23 @@ impl Setup {
             self.maintain.problem = None;
             self.maintain.info = None;
             self.maintain.looking = false;
+        }
+        if flow == Flow::Update || (USB_PICKER && flow != Flow::Install) {
+            self.maintain.manual_address = false;
             self.maintain
                 .address
                 .update(cx, |field, cx| field.set_text("", cx));
         }
         if flow == Flow::Install {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", not(desktop_owner)))]
             {
                 self.detection = Detection::Looking;
             }
             self.looking_since = Some(Instant::now());
             self.install = InstallStep::default();
             self.install_unit = None;
+            self.lan_install = None;
+            self.lan_stock = None;
             self.stock_backup = None;
             self.stock_fw = None;
             self.backup_approval = None;
@@ -294,27 +367,163 @@ impl Setup {
             }
             self.old_setup = None;
         } else {
-            self.find_hubs(cx);
-            let field = self.maintain.address.read(cx).focus_handle(cx);
-            window.focus(&field, cx);
+            self.find_hubs_for(selected, cx);
+            if USB_PICKER {
+                window.focus(&self.focus, cx);
+            } else {
+                window.focus(&self.maintain.address.read(cx).focus_handle(cx), cx);
+            }
         }
+        cx.notify();
+    }
+
+    /// Keep the discovery name for display only. Connections always use the selected address
+    /// and the existing identity checks, even if two Hubs have the same name.
+    pub(super) fn selected_hub_name(&self, flow: Flow, address: &str) -> Option<String> {
+        let m = &self.maintain;
+        let rows = m.nearby.as_deref()?;
+        let choices = hub_choices(rows, self.found(), m.usb_unit, flow, &self.ram);
+        choices
+            .into_iter()
+            .find(|c| c.usable && c.address == address && !c.name.trim().is_empty())
+            .map(|c| c.name)
+    }
+
+    fn clear_picker_problem(&mut self) {
+        match self.flow {
+            Some(Flow::Update | Flow::Recover) => self.maintain.problem = None,
+            Some(Flow::Plugins) => self.plugins.problem = None,
+            Some(Flow::Remotes) => self.remotes.problem = None,
+            _ => {}
+        }
+    }
+
+    fn select_hub_address(&mut self, address: &str, manual: bool, cx: &mut Context<Self>) {
+        self.maintain.manual_address = manual;
+        self.clear_picker_problem();
+        self.maintain
+            .address
+            .update(cx, |f, cx| f.set_text(address, cx));
         cx.notify();
     }
 
     /// Asks the network for its Harmony-NG Hubs, off the UI thread (about a second and a half).
     pub fn find_hubs(&mut self, cx: &mut Context<Self>) {
-        self.maintain.nearby = None;
+        self.find_hubs_for(None, cx);
+    }
+
+    fn find_hubs_for(&mut self, selected: Option<HubChoice>, cx: &mut Context<Self>) {
+        #[cfg(desktop_owner)]
+        let owner = {
+            self.maintain.usb_approval = None;
+            (
+                self.owner.key.clone(),
+                self.owner.hosts.clone(),
+                self.owner.generation.clone(),
+            )
+        };
+        #[cfg(desktop_owner)]
+        {
+            self.maintain.usb_identity = None;
+        }
+        let initial = self.maintain.nearby.take().is_none();
+        let flow = self.flow;
         let backend = self.backend;
         self.maintain.finding = Some(cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
                 .spawn(async move { backend.find_hubs() })
                 .await;
+            #[cfg(desktop_owner)]
+            let (usb_identity, usb_unit, live_usb, approval) = if backend == Backend::Usb
+                && found
+                    .iter()
+                    .any(|h| h.address == hng_core::remote::usb_net::HUB_IP)
+            {
+                cx.background_executor()
+                    .spawn(async move {
+                        // Refresh the HID address after a network change. When
+                        // sign-in is enabled the status API may be unavailable.
+                        let identity = hng_core::hub_ssh::UsbIdentity::read();
+                        let unit = detect::usb_unit();
+                        let approval = identity.as_ref().and_then(|id| {
+                            if owner.0.is_none() {
+                                let defaults = owner_files::Choices::management();
+                                return owner_files::usb::lookup(
+                                    id,
+                                    defaults.key.as_deref()?,
+                                    defaults.hosts.as_deref(),
+                                );
+                            }
+                            owner_files::usb::lookup(id, owner.0.as_deref()?, owner.1.as_deref())
+                        });
+                        (identity, unit, Some(backend.look()), approval)
+                    })
+                    .await
+            } else {
+                let live = if backend == Backend::Usb && selected.is_some() {
+                    Some(cx.background_executor().spawn(async move { backend.look() }).await)
+                } else {
+                    None
+                };
+                (None, None, live, None)
+            };
             this.update(cx, |this, cx| {
+                #[cfg(desktop_owner)]
+                {
+                    this.maintain.usb_identity = usb_identity;
+                    if Arc::ptr_eq(&this.owner.generation, &owner.2) {
+                        this.maintain.usb_approval = approval;
+                    }
+                    this.maintain.usb_unit = usb_unit;
+                    if let Some(detection) = live_usb {
+                        if selected.is_some() || matches!(detection, Detection::Found(_)) {
+                            this.detection = detection;
+                        }
+                    }
+                }
                 let mut found = found;
                 if backend == Backend::Simulated && this.flow == Some(Flow::Update) {
                     for hub in &mut found {
                         hub.version = Some("4.0.0".into());
+                    }
+                }
+                if USB_PICKER
+                    && this.flow == flow
+                    && this.step == HUB
+                    && !this.accounts.first
+                    && !this.maintain.manual_address
+                    && !this.maintain.looking
+                    && this.plugins.busy.is_none()
+                    && this.remotes.busy.is_none()
+                {
+                    if let Some(flow) = flow {
+                        let choices = hub_choices(
+                            &found,
+                            this.found(),
+                            this.maintain.usb_unit,
+                            flow,
+                            &this.ram,
+                        );
+                        let address = this.maintain.address.read(cx).text().trim();
+                        if let Some(selected) = &selected {
+                            // Resolve the selected endpoint again before offering the access check.
+                            if address.is_empty() {
+                                if let Some(next) = selected.refreshed_address(&choices) {
+                                    this.select_hub_address(next, false, cx);
+                                } else {
+                                    this.maintain.problem = Some(install::Stop::new(
+                                        "Your selection changed",
+                                        "Setup couldn’t find the same Hub. Check its connection and choose the Hub again.",
+                                    ));
+                                }
+                            }
+                        } else if let Some(next) = suggested_address(&choices, address, initial) {
+                            this.select_hub_address(next, false, cx);
+                        }
+                        if choices.is_empty() {
+                            this.maintain.manual_address = true;
+                        }
                     }
                 }
                 this.maintain.nearby = Some(found);
@@ -325,10 +534,28 @@ impl Setup {
         cx.notify();
     }
 
+    #[cfg(target_os = "linux")]
+    fn usb_diagnostics(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        action_row(
+            "usb",
+            "Check USB connection",
+            "Test a Hub or touchscreen without changing settings or firmware.",
+            cx,
+            |this, _, cx| {
+                this.usb_page = linux::UsbPage::Ready(linux::DeviceKind::Hub);
+                cx.notify();
+            },
+        )
+    }
+
     pub fn start_screen(&self, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(target_os = "android")]
         if !self.managing {
             return self.mobile_home(cx).into_any_element();
+        }
+        #[cfg(not(any(target_os = "android", feature = "upgrade-only")))]
+        if let Some(page) = &self.lan_backup {
+            return page.view(self.narrow, cx);
         }
         // the start screen watches USB too (`looks_on_usb`): installing needs a Hub plugged in
         let look = match &self.detection {
@@ -355,6 +582,10 @@ impl Setup {
         };
         let (badge_color, badge_label, badge_pulsing) = match &self.detection {
             Detection::Found(_) => (theme::live(), "Connected via USB", false),
+            #[cfg(desktop_owner)]
+            Detection::Looking if self.start_choice.is_none() => {
+                (theme::primary(), "USB optional", false)
+            }
             Detection::Looking => (theme::primary(), "Waiting for USB", true),
             Detection::Problem { .. } => (theme::warning(), "USB needs attention", false),
         };
@@ -378,19 +609,136 @@ impl Setup {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.found().map_or("Harmony Hub", |hub| hub.model.name())),
             )
-            .child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .child(status_chip(badge_color, badge_label, badge_pulsing)),
-            );
+            .child(div().flex().justify_center().child(status_chip(
+                badge_color,
+                badge_label,
+                badge_pulsing,
+            )));
         if self.managing {
             return self.management_screen(cx).into_any_element();
         }
         let manage = |this: &mut Setup, _: &mut Window, cx: &mut Context<Setup>| {
+            #[cfg(desktop_owner)]
+            {
+                this.managed_hub = None;
+            }
             this.managing = true;
             cx.notify();
         };
+        #[cfg(desktop_owner)]
+        if !cfg!(feature = "upgrade-only") {
+            let panel = div().flex().flex_col().gap_3();
+
+            match self.start_choice {
+                Some(Flow::Install) => {
+                    let body = panel
+                        .child(action_row(
+                            "start-manual-update",
+                            "Update a Harmony-NG Hub",
+                            "Look for connected Hubs again or enter an address.",
+                            cx,
+                            |v, w, cx| v.begin(Flow::Update, w, cx),
+                        ))
+                        .child(action_row(
+                            "start-lan-install",
+                            "Pro 2400 over LAN",
+                            "Check the model and save Logitech settings before installing.",
+                            cx,
+                            |v, w, cx| v.start_lan_install(w, cx),
+                        ))
+                        .child(self.lan_button(cx));
+                    #[cfg(target_os = "linux")]
+                    let body = body.child(self.usb_diagnostics(cx));
+                    return step_layout(
+                        self.narrow,
+                        illustration,
+                        "Other connections",
+                        "For a Logitech Hub on USB, connect its data cable and return to the Hub list.",
+                        body,
+                        div().flex().child(secondary_button(
+                            "home-back", "Back", cx, |v, _, cx| {
+                                v.start_choice = None;
+                                cx.notify()
+                            },
+                        )),
+                    ).into_any_element();
+                }
+                Some(Flow::Remotes) => {
+                    let body = panel
+                        .child(action_row(
+                            "setup-remote",
+                            "Touchscreen over USB",
+                            if cfg!(factory_install) {
+                                "Connect the remote directly to this computer to set it up, back it up or update it."
+                            } else {
+                                "Connect the remote directly to this computer to back up and update it."
+                            },
+                            cx,
+                            |v, _, cx| v.open_handset(cx),
+                        ))
+                        .child(action_row(
+                            "paired-remotes",
+                            "Remotes paired to a Hub",
+                            "Choose a USB or LAN Hub to check firmware and pairing.",
+                            cx,
+                            |v, w, cx| v.begin(Flow::Remotes, w, cx),
+                        ));
+                    return step_layout(
+                        self.narrow,
+                        illustration,
+                        "Update a remote",
+                        "Choose how your remote is connected.",
+                        body,
+                        div().flex().child(secondary_button(
+                            "home-back",
+                            "Back",
+                            cx,
+                            |v, _, cx| {
+                                v.start_choice = None;
+                                cx.notify()
+                            },
+                        )),
+                    )
+                    .into_any_element();
+                }
+                _ => {}
+            }
+            let body = self.start_hub_list(cx)
+                .child(action_row(
+                    "manage",
+                    "Manage",
+                    "Configure devices, activities, Matter and remotes, or restore a backup.",
+                    cx,
+                    manage,
+                ))
+                .child(action_row(
+                    "remote-options",
+                    if cfg!(factory_install) {
+                        "Set up or update remote"
+                    } else {
+                        "Update remote"
+                    },
+                    if cfg!(factory_install) {
+                        "Set up or update a touchscreen by USB, or check paired remotes."
+                    } else {
+                        "Update a touchscreen by USB or check paired remotes."
+                    },
+                    cx,
+                    |v, _, cx| {
+                        v.start_choice = Some(Flow::Remotes);
+                        cx.notify()
+                    },
+                ));
+            return step_layout(
+                self.narrow,
+                illustration,
+                "Choose your Hub",
+                "Setup checks for Logitech or Harmony-NG software. You’ll review any changes before they start.",
+                body,
+                div(),
+            )
+            .into_any_element();
+        }
         #[cfg(target_os = "linux")]
         if matches!(self.usb_page, linux::UsbPage::Closed) {
             let install = !cfg!(feature = "upgrade-only");
@@ -439,16 +787,9 @@ impl Setup {
                             |this, window, cx| this.begin(Flow::Update, window, cx),
                         )),
                 )
-                .child(action_row(
-                    "usb",
-                    "Check USB connection",
-                    "Test a Hub or touchscreen without changing settings or firmware.",
-                    cx,
-                    |this, _, cx| {
-                        this.usb_page = linux::UsbPage::Ready(linux::DeviceKind::Hub);
-                        cx.notify();
-                    },
-                ));
+                .child(self.usb_diagnostics(cx));
+            #[cfg(not(any(target_os = "android", feature = "upgrade-only")))]
+            let choices = choices.child(self.lan_button(cx));
             return step_layout(
                 self.narrow,
                 illustration,
@@ -628,6 +969,18 @@ impl Setup {
                         .gap_3()
                         .child(section_eyebrow("NETWORK & REMOTES"))
                         .child(upgrade_card)
+                        .map(|cards| {
+                            #[cfg(not(any(target_os = "android", feature = "upgrade-only")))]
+                            let cards = cards
+                                .child(div().flex().child(secondary_button(
+                                    "start-lan-install",
+                                    "Set up Hub over LAN (Pro 2400)",
+                                    cx,
+                                    |this, window, cx| this.start_lan_install(window, cx),
+                                )))
+                                .child(self.lan_button(cx));
+                            cards
+                        })
                         .child(
                             div()
                                 .flex()
@@ -657,11 +1010,35 @@ impl Setup {
 
     fn management_screen(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let row = |a: AnyElement, b: AnyElement| div().flex().gap_3().child(a).child(b);
+        #[cfg(desktop_owner)]
+        let selected = self.managed_hub.clone();
+        #[cfg(not(desktop_owner))]
+        let selected: Option<HubChoice> = None;
+        let title = selected
+            .as_ref()
+            .map_or_else(|| "Manage an existing Hub".to_owned(), |hub| format!("Manage {}", hub.name));
+        let subtitle = selected
+            .as_ref()
+            .map_or_else(
+                || {
+                    if cfg!(desktop_owner) {
+                        "Choose a task, then select a USB or LAN Hub.".to_owned()
+                    } else {
+                        "Choose a task, then select a Harmony-NG Hub on your network.".to_owned()
+                    }
+                },
+                |hub| format!("{} · Choose what to configure.", hub.detail),
+            );
+        let matter_hub = selected.clone();
+        let devices_hub = selected.clone();
+        let remotes_hub = selected.clone();
+        let update_hub = selected.clone();
+        let recover_hub = selected.clone();
         step_layout(
             self.narrow,
             hub_illustration(HubLook::Idle),
-            "Manage an existing Hub",
-            "Choose a task, then select a Harmony-NG Hub on your network.",
+            title,
+            subtitle,
             div()
                 .flex()
                 .flex_col()
@@ -680,24 +1057,29 @@ impl Setup {
                 .child(action_row(
                     "start-matter",
                     "Matter",
-                    "Pair a home app or reopen your Matter setup code.",
+                    "Connect Apple Home, Google Home, Alexa or Home Assistant.",
                     cx,
-                    |this, window, cx| {
-                        this.begin(Flow::Plugins, window, cx);
+                    move |this, window, cx| {
+                        this.begin_for(Flow::Plugins, matter_hub.clone(), window, cx);
                         this.plugins.matter_direct = true;
                     },
                 ))
-                .when(cfg!(target_os = "android"), |body| body
-                    .child(action_row(
-                        "android-plugins", "More plugins",
+                .when(cfg!(target_os = "android"), |body| {
+                    body.child(action_row(
+                        "android-plugins",
+                        "More plugins",
                         "Browse the full library, configure plugins or remove them.",
-                        cx, |this, window, cx| this.begin(Flow::Plugins, window, cx),
+                        cx,
+                        |this, window, cx| this.begin(Flow::Plugins, window, cx),
                     ))
                     .child(action_row(
-                        "android-handset", "Update touchscreen",
+                        "android-handset",
+                        "Update touchscreen",
                         "Check a Harmony-NG touchscreen over USB and back it up before updating.",
-                        cx, |this, _, cx| this.open_handset(cx),
-                    )))
+                        cx,
+                        |this, _, cx| this.open_handset(cx),
+                    ))
+                })
                 .child(row(
                     start_tile(
                         "start-plugins",
@@ -705,8 +1087,8 @@ impl Setup {
                         "Devices",
                         "Add infrared devices and network plugins.",
                         cx,
-                        |this, window, cx| {
-                            this.begin(Flow::Plugins, window, cx);
+                        move |this, window, cx| {
+                            this.begin_for(Flow::Plugins, devices_hub.clone(), window, cx);
                             this.gear_start = true
                         },
                     )
@@ -717,40 +1099,56 @@ impl Setup {
                         "Remotes",
                         "Pair remotes and test buttons.",
                         cx,
-                        |this, window, cx| {
-                            this.begin(Flow::Remotes, window, cx);
+                        move |this, window, cx| {
+                            this.begin_for(Flow::Remotes, remotes_hub.clone(), window, cx);
                             this.gear_start = true
                         },
                     )
                     .into_any_element(),
                 ))
-                .when(!cfg!(feature = "existing-hub"), |panel| panel.child(row(
-                    start_tile(
-                        "start-update",
-                        "↑".into_any_element(),
-                        if cfg!(target_os = "android") { "Upgrade" } else { "Upgrade Harmony-NG" },
-                        "Hub, Matter and remotes.",
-                        cx,
-                        |this, window, cx| this.begin(Flow::Update, window, cx),
-                    )
-                    .into_any_element(),
-                    start_tile(
-                        "start-recover",
-                        if cfg!(target_os = "android") {
-                            hng_desktop::icons::glyph("Back", 0x65d7ff, 17.).into_any_element()
-                        } else { "↩".into_any_element() },
-                        "Recovery",
-                        "Restore a backup or Logitech firmware.",
-                        cx,
-                        |this, window, cx| this.begin(Flow::Recover, window, cx),
-                    )
-                    .into_any_element(),
-                ))),
+                .when(!cfg!(feature = "existing-hub"), |panel| {
+                    panel.child(row(
+                        start_tile(
+                            "start-update",
+                            "↑".into_any_element(),
+                            if cfg!(target_os = "android") {
+                                "Upgrade"
+                            } else {
+                                "Upgrade Harmony-NG"
+                            },
+                            "Hub, Matter and remotes.",
+                            cx,
+                            move |this, window, cx| {
+                                this.begin_for(Flow::Update, update_hub.clone(), window, cx)
+                            },
+                        )
+                        .into_any_element(),
+                        start_tile(
+                            "start-recover",
+                            if cfg!(target_os = "android") {
+                                hng_desktop::icons::glyph("Back", 0x65d7ff, 17.).into_any_element()
+                            } else {
+                                "↩".into_any_element()
+                            },
+                            "Recovery",
+                            "Restore a backup or Logitech firmware.",
+                            cx,
+                            move |this, window, cx| {
+                                this.begin_for(Flow::Recover, recover_hub.clone(), window, cx)
+                            },
+                        )
+                        .into_any_element(),
+                    ))
+                }),
             div().flex().child(secondary_button(
                 "back-to-setup",
                 "Back",
                 cx,
                 |this, _, cx| {
+                    #[cfg(desktop_owner)]
+                    {
+                        this.managed_hub = None;
+                    }
                     this.managing = false;
                     cx.notify();
                 },
@@ -767,6 +1165,14 @@ impl Setup {
                     System::HarmonyNg => (theme::live(), "Harmony-NG installed".to_owned()),
                     System::Unknown => (theme::warning(), "Unknown firmware".to_owned()),
                 };
+                #[cfg(desktop_owner)]
+                let detail = match hub.system {
+                    System::HarmonyNg => "Choose Update or Manage on the main screen.".to_owned(),
+                    System::Unknown => "Wait for the Hub to start or reconnect the USB data cable.".to_owned(),
+                    System::Stock { .. } => self.hub_network().and_then(|w| w.address.as_deref())
+                        .map_or_else(|| "Wi-Fi setup needed for installation".to_owned(), |address| format!("Wi-Fi connected  |  {address}")),
+                };
+                #[cfg(not(desktop_owner))]
                 let detail = self.hub_network().and_then(|w|w.address.as_deref())
                     .map_or_else(||"Wi-Fi setup needed".to_owned(), |address|format!("Wi-Fi connected  ·  {address}"));
                 (color,title,detail)
@@ -812,18 +1218,13 @@ impl Setup {
                     .flex_col()
                     .gap_1()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(dot)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
-                            ),
+                        div().flex().items_center().gap_2().child(dot).child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        ),
                     )
                     .child(
                         div()
@@ -860,49 +1261,108 @@ impl Setup {
             Detection::Found(status) => Some(status),
             _ => None,
         };
-        match &m.nearby {
-            None => {
-                content = content.child(div().flex().child(status_chip(
-                    theme::primary(),
-                    "Looking for Hubs on your network…",
-                    true,
-                )));
-            }
-            Some(found) => {
-                let choices = hub_choices(found, usb, flow, &self.ram);
-                if choices.is_empty() {
-                    content = content.child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(19.0))
-                            .text_color(theme::text_variant())
-                            .child(
-                                "No Hub that runs Harmony-NG answered on this network. Check \
-                                 that it has power and is on the same network as this \
-                                 computer, or type its address below.",
-                            ),
-                    );
-                } else {
-                    content = content.child(field_label("Hubs on your network"));
-                    let mut group = choice_group();
-                    for (i, choice) in choices.into_iter().enumerate() {
-                        group = group.child(hub_row(i, choice, &typed, cx));
-                    }
-                    content = content.child(group);
+        let mut show_address = !USB_PICKER || m.manual_address;
+        let invalid_address =
+            USB_PICKER && !typed.is_empty() && hng_core::net::Host::parse(&typed).is_err();
+        if USB_PICKER && looking {
+            let name = self
+                .selected_hub_name(flow, &typed)
+                .unwrap_or_else(|| "Selected Hub".into());
+            content = content
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(typed.clone());
+        } else {
+            match &m.nearby {
+                None => {
+                    content = content.child(div().flex().child(status_chip(
+                        theme::primary(),
+                        if cfg!(desktop_owner) {
+                            "Looking for USB and LAN Hubs..."
+                        } else {
+                            "Looking for Hubs on your network…"
+                        },
+                        true,
+                    )));
                 }
-                content = content.child(div().flex().child(secondary_button(
-                    "look-again",
-                    "Look again",
-                    cx,
-                    |this, _, cx| this.find_hubs(cx),
-                )));
+                Some(found) => {
+                    let choices = hub_choices(found, usb, m.usb_unit, flow, &self.ram);
+                    if choices.is_empty() {
+                        show_address = true;
+                        let help = if USB_PICKER {
+                            match usb.map(|hub| &hub.system) {
+                                Some(System::Stock { .. }) if flow != Flow::Recover =>
+                                    "Go back to install on the Logitech USB Hub, or enter another Hub’s address.",
+                                Some(System::HarmonyNg) =>
+                                    "The USB Hub hasn’t answered yet. Let it finish starting, check the data cable and choose Look again.",
+                                _ => "Connect one Harmony-NG Hub with a USB data cable or join its home network. Check that the Hub has power, then choose Look again.",
+                            }
+                        } else {
+                            "Check that the Hub has power and is on the same network as this computer, or type its address below."
+                        };
+                        content = content.child(notice_card(
+                            theme::primary(),
+                            "No available Hubs found",
+                            help,
+                        ));
+                    } else {
+                        show_address |= !typed.is_empty()
+                            && !choices.iter().any(|c| c.usable && c.address == typed);
+                        content = content.child(field_label(
+                            if cfg!(desktop_owner) {
+                                "USB and LAN Hubs"
+                            } else {
+                                "Hubs on your network"
+                            },
+                        ));
+                        let mut group = choice_group();
+                        for (i, choice) in choices.into_iter().enumerate() {
+                            group = group.child(hub_row(i, choice, &typed, cx));
+                        }
+                        content = content.child(group);
+                    }
+                    let mut actions = div().flex().flex_wrap().gap_2().child(secondary_button(
+                        "look-again",
+                        "Look again",
+                        cx,
+                        move |this, _, cx| {
+                            this.clear_picker_problem();
+                            this.find_hubs(cx);
+                        },
+                    ));
+                    if !show_address {
+                        actions = actions.child(secondary_button(
+                            "manual-address",
+                            "Enter address",
+                            cx,
+                            |this, window, cx| {
+                                this.select_hub_address("", true, cx);
+                                window.focus(&this.maintain.address.read(cx).focus_handle(cx), cx);
+                            },
+                        ));
+                    }
+                    content = content.child(actions);
+                }
+            }
+            if show_address {
+                content = content
+                    .child(field_label("Hub address"))
+                    .child(m.address.clone());
+                if invalid_address {
+                    content = content.child(notice_card(
+                        theme::warning(),
+                        "Enter just the Hub address",
+                        "Use an address like 192.168.1.50 or harmony-hub.local. Leave out http://, the port and the page name.",
+                    ));
+                }
             }
         }
-        content = content
-            .child(field_label("Or type its address"))
-            .child(m.address.clone());
         if matches!(flow, Flow::Plugins | Flow::Remotes)
-            && (looking || self.accounts.first)
+            && ((!USB_PICKER && looking) || self.accounts.first)
         {
             // Do not leave the address editable while restoring a grant or
             // while continuing an installation bound to the USB identity.
@@ -918,17 +1378,64 @@ impl Setup {
             matches!(flow, Flow::Update | Flow::Recover) && self.backend == Backend::Usb;
         #[cfg(not(desktop_owner))]
         let needs_files = false;
+        #[cfg(desktop_pick)]
+        if matches!(flow, Flow::Update | Flow::Recover) && !looking {
+            content = content.child(self.owner_pick_row(owner_pick::PickFor::Hub(None), cx));
+        }
+        let usb_review =
+            cfg!(desktop_owner) && needs_files && typed == "192.168.7.1";
         #[cfg(desktop_owner)]
-        if needs_files && !looking {
+        let remembered = usb_review && m.usb_approval.is_some();
+        #[cfg(not(desktop_owner))]
+        let remembered = false;
+        #[cfg(desktop_owner)]
+        let fingerprint = m
+            .usb_identity
+            .as_ref()
+            .filter(|_| usb_review)
+            .map(|id| id.fingerprint());
+        #[cfg(not(desktop_owner))]
+        let fingerprint: Option<String> = None;
+        #[cfg(desktop_owner)]
+        let usb_ready = fingerprint.is_some() && self.owner.key.is_some();
+        #[cfg(not(desktop_owner))]
+        let usb_ready = false;
+        if usb_review && !remembered && !looking && m.nearby.is_some() {
+            content = content.child(match fingerprint.as_ref() {
+                Some(pin) if usb_ready => notice_card(
+                    theme::primary(),
+                    "Remember this USB Hub on this computer?",
+                    format!("Confirm only for a Hub you connected directly. Setup will verify its identity each time. SSH host key\n{pin}"),
+                ).into_any_element(),
+                Some(_) => div().into_any_element(),
+                None => problem_card(
+                    "Couldn’t identify the USB Hub".into(),
+                    "Connect one Hub with a data cable, then choose Look again.".into(),
+                ).into_any_element(),
+            });
+        }
+        #[cfg(desktop_owner)]
+        if needs_files && !looking && !invalid_address && (!USB_PICKER || !typed.is_empty()) {
             content = content.child(self.owner_controls(cx));
         }
         if self.accounts.manage {
             content = content.child(self.saved_hubs(cx));
         }
         if looking {
-            content = content.child(status_chip(theme::primary(), "Looking at the Hub…", true));
-        } else if let Some(stop) = problem {
-            content = content.child(problem_card(stop.title.clone(), stop.detail.clone()));
+            let label = if flow == Flow::Update {
+                "Checking Hub access and software…"
+            } else {
+                "Checking Hub access…"
+            };
+            content = content.child(status_chip(theme::primary(), label, true));
+        } else if let Some(stop) = problem.filter(|_| !invalid_address) {
+            let (title, detail) = picker_problem(stop, USB_PICKER && !usb_review);
+            content = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(problem_card(title, detail))
+                .child(content);
         }
         step_layout(
             self.narrow,
@@ -942,16 +1449,32 @@ impl Setup {
                 HubLook::Idle
             }),
             match flow {
-                Flow::Update => "Choose a Hub to upgrade".into(),
+                Flow::Update if USB_PICKER && looking => "Checking for updates".into(),
+                _ if USB_PICKER && looking => "Connecting to your Hub".into(),
+                Flow::Update if USB_PICKER && !typed.is_empty() && !m.manual_address => {
+                    "Review your Hub".into()
+                }
+                Flow::Update => "Choose a Hub to update".into(),
                 Flow::Plugins if self.accounts.open() => "Choose a Hub for sign-in".into(),
                 Flow::Plugins if self.plugins.matter_direct => {
                     "Which Hub should connect to your home?".into()
+                }
+                Flow::Plugins if cfg!(desktop_owner) && self.gear_start => {
+                    "Choose a Hub to configure".into()
                 }
                 Flow::Plugins => text::which_hub(Device::Computer).title,
                 Flow::Remotes => hng_core::hub::remotes::text::HUB_QUESTION.into(),
                 _ => "Which Hub needs help?".into(),
             },
-            if flow == Flow::Update {
+            if USB_PICKER && looking && flow == Flow::Update {
+                "Keep your Hub connected. You’ll review any update before it starts.".into()
+            } else if USB_PICKER && looking {
+                "Keep your Hub connected while Setup checks your access.".into()
+            } else if USB_PICKER && flow == Flow::Update {
+                "USB uses this computer’s internet connection. You’ll review the update before anything is installed.".into()
+            } else if cfg!(desktop_owner) {
+                "Choose a connected USB Hub or a Hub on your local network.".into()
+            } else if flow == Flow::Update {
                 "Use the computer with your Hub’s owner key on the same Wi-Fi network. Setup will check your version before making changes.".into()
             } else if self.accounts.open() {
                 "Use your local Hub account. Each app can have its own access.".into()
@@ -981,7 +1504,8 @@ impl Setup {
                                 return;
                             }
                             if this.flow == Some(Flow::Update) && this.maintain.looking {
-                                return;
+                                // This screen only checks access. Discard delayed results on Back.
+                                this.maintain.looking = false;
                             }
                             if this.plugins.after_install && this.flow == Some(Flow::Plugins) {
                                 this.leave_optional(false, cx);
@@ -994,10 +1518,34 @@ impl Setup {
                 ),
                 primary_button(
                     "continue",
-                    "Continue",
-                    !typed.is_empty() && !looking && !(needs_files && self.missing_stock_key),
+                    if looking {
+                        "Checking…"
+                    } else if usb_review && !remembered && usb_ready {
+                        "Trust and remember USB Hub"
+                    } else if flow == Flow::Update {
+                        "Check for updates"
+                    } else {
+                        "Continue"
+                    },
+                    !typed.is_empty()
+                        && !invalid_address
+                        && !looking
+                        && if usb_review {
+                            usb_ready
+                        } else {
+                            !(needs_files && self.missing_stock_key)
+                        },
                     cx,
-                    |this, _, cx| this.look_at_hub(cx),
+                    move |this, _, cx| {
+                        this.review_hub(
+                            if remembered {
+                                None
+                            } else {
+                                fingerprint.as_deref()
+                            },
+                            cx,
+                        )
+                    },
                 ),
             ),
         )
@@ -1005,6 +1553,14 @@ impl Setup {
 
     /// Looks at the Hub off the UI thread; then the next step, or why not.
     pub fn look_at_hub(&mut self, cx: &mut Context<Self>) {
+        self.review_hub(None, cx);
+    }
+
+    fn review_hub(&mut self, _shown: Option<&str>, cx: &mut Context<Self>) {
+        if USB_PICKER && hng_core::net::Host::parse(self.maintain.address.read(cx).text()).is_err()
+        {
+            return;
+        }
         if self.flow == Some(Flow::Plugins) {
             self.look_for_plugins(cx);
             return;
@@ -1015,11 +1571,30 @@ impl Setup {
         }
         let address = self.maintain.address.read(cx).text().trim().to_owned();
         #[cfg(desktop_owner)]
-        if self.backend == Backend::Usb && self.missing_stock_key {
+        if self.backend == Backend::Usb
+            && self.missing_stock_key
+            && !(cfg!(desktop_owner) && address == "192.168.7.1")
+        {
             return;
         }
         if address.is_empty() || self.maintain.looking {
             return;
+        }
+        // Enter in the address field and automatic retries cannot grant USB trust.
+        #[cfg(desktop_owner)]
+        if self.backend == Backend::Usb && address == "192.168.7.1" {
+            let current = self
+                .maintain
+                .usb_identity
+                .as_ref()
+                .map(|id| id.fingerprint());
+            if current.is_none()
+                || self.owner.key.is_none()
+                || (self.maintain.usb_approval.is_none() && current.as_deref() != _shown)
+            {
+                cx.notify();
+                return;
+            }
         }
         self.maintain.looking = true;
         self.maintain.problem = None;
@@ -1030,22 +1605,90 @@ impl Setup {
         let owner = self.owner.key.clone().zip(self.owner.hosts.clone());
         #[cfg(desktop_owner)]
         let generation = self.owner.generation.clone();
+        #[cfg(not(desktop_owner))]
+        let chosen: Option<std::path::PathBuf> = {
+            #[cfg(desktop_pick)]
+            {
+                self.owner_pick
+                    .key
+                    .clone()
+                    .filter(|_| backend != Backend::Simulated)
+            }
+            #[cfg(not(desktop_pick))]
+            None
+        };
+        #[cfg(desktop_owner)]
+        let usb = if backend == Backend::Usb && address == "192.168.7.1" {
+            Some((
+                self.maintain.usb_identity.clone(),
+                self.owner.key.clone(),
+                self.owner.hosts.clone(),
+                self.maintain.usb_approval.clone(),
+            ))
+        } else {
+            None
+        };
         let task = cx.spawn(async move |this, cx| {
+            #[cfg(desktop_owner)]
+            let refresh = usb.clone().filter(|(_, _, _, saved)| saved.is_none());
             let found = cx
                 .background_executor()
                 .spawn(async move {
                     #[cfg(desktop_owner)]
                     let access = owner
-                        .filter(|_| backend == Backend::Usb)
+                        .filter(|_| {
+                            backend == Backend::Usb
+                                && !(cfg!(desktop_owner)
+                                    && address == "192.168.7.1")
+                        })
                         .map(|(key, hosts)| install::selected_ssh(key, hosts))
                         .transpose()?;
+                    #[cfg(desktop_owner)]
+                    let access = if let Some((identity, key, hosts, approval)) = &usb {
+                        let id = identity.as_ref().ok_or_else(install::identity_stop)?;
+                        let selected = install::confirmed_usb(
+                            id,
+                            key.clone().ok_or_else(install::identity_stop)?,
+                            hosts.as_deref(),
+                        )?;
+                        if let Some(saved) = approval {
+                            saved.check(id, selected.owner_revision(), hosts.as_deref())?;
+                        }
+                        Some(selected)
+                    } else {
+                        access
+                    };
                     maintain::look(
                         backend,
                         &address,
                         #[cfg(desktop_owner)]
                         access,
+                        #[cfg(not(desktop_owner))]
+                        chosen,
                     )
-                    .map(|info| {
+                    .and_then(|mut info| {
+                        #[cfg(desktop_owner)]
+                        if let Some((Some(id), _, hosts, approval)) = &usb {
+                            let unit = info.unit.ok_or_else(install::identity_stop)?;
+                            if let Some(saved) = approval {
+                                if !saved.matches(unit) {
+                                    return Err(install::identity_stop());
+                                }
+                            } else if let Some(access) = &info.access {
+                                owner_files::usb::remember(
+                                    id,
+                                    access.owner_revision(),
+                                    hosts.as_deref(),
+                                    unit,
+                                );
+                            }
+                        }
+                        if flow == Some(Flow::Update)
+                            && backend != Backend::Simulated
+                            && !cfg!(target_os = "android")
+                        {
+                            info.check_stable()?;
+                        }
                         let lists = (
                             maintain::setup_backups(backend, &info),
                             maintain::switch_backups(backend, &info),
@@ -1053,10 +1696,20 @@ impl Setup {
                             maintain::bluetooth_backups(backend, &info),
                             maintain::release_version(backend),
                         );
-                        (info, lists)
+                        Ok((info, lists))
                     })
                 })
                 .await;
+            // The identity check can succeed before the release check fails.
+            // A retry may reuse only the persisted approval, never a button click.
+            #[cfg(desktop_owner)]
+            let remembered = if let Some((Some(id), Some(key), hosts, _)) = refresh {
+                cx.background_executor()
+                    .spawn(async move { owner_files::usb::lookup(&id, &key, hosts.as_deref()) })
+                    .await
+            } else {
+                None
+            };
             this.update(cx, |this, cx| {
                 #[cfg(desktop_owner)]
                 if !Arc::ptr_eq(&generation, &this.owner.generation) {
@@ -1069,6 +1722,10 @@ impl Setup {
                     this.maintain.looking = false;
                     cx.notify();
                     return;
+                }
+                #[cfg(desktop_owner)]
+                if remembered.is_some() {
+                    this.maintain.usb_approval = remembered;
                 }
                 this.hub_found(found, cx);
             })
@@ -1135,7 +1792,9 @@ impl Setup {
             return;
         };
         #[cfg(target_os = "android")]
-        if self.mobile.busy { return; }
+        if self.mobile.busy {
+            return;
+        }
         if self.maintain.run.running || self.step != WORK || self.upgrade.is_some() {
             return;
         }
@@ -1181,12 +1840,15 @@ impl Setup {
         // The progress and result screens need only the account name. Keep
         // the password with the in-flight operation, never the UI history.
         self.maintain.job = Some(match &job {
-            Job::ResetLogin { action: ResetAction::SetAdmin { username, .. } } => Job::ResetLogin {
+            Job::ResetLogin {
+                action: ResetAction::SetAdmin { username, .. },
+            } => Job::ResetLogin {
                 action: ResetAction::set_admin(username.clone(), String::new()),
             },
             other => other.clone(),
         });
         let target = maintain::Target {
+            online: info.online.clone(),
             #[cfg(desktop_owner)]
             access: info.access,
             unit: info.unit,
@@ -1272,6 +1934,20 @@ impl Setup {
         cx.notify();
     }
 
+    /// Start a fresh read-only review. Any write still needs a separate confirmation.
+    pub(super) fn review_update_again(&mut self, cx: &mut Context<Self>) {
+        if self.flow != Some(Flow::Update) || self.step != WORK || self.maintain.run.running {
+            return;
+        }
+        self.step = HUB;
+        self.maintain.info = None;
+        self.maintain.job = None;
+        self.maintain.run = InstallStep::default();
+        self.look_at_hub(cx);
+        // A first USB approval may still be needed on the picker.
+        cx.notify();
+    }
+
     pub fn work_step(&self, flow: Flow, cx: &mut Context<Self>) -> AnyElement {
         let m = &self.maintain;
         let back = |cx: &mut Context<Self>| {
@@ -1332,6 +2008,10 @@ impl Setup {
                 },
                 if stop.urgent {
                     "The Hub may be writing its flash. Keep it plugged in and powered."
+                } else if flow == Flow::Update && m.run.retry_check_only() {
+                    "The update was sent. Check again to confirm the restart without reinstalling or repeating the backup."
+                } else if flow == Flow::Update {
+                    "Review the Hub again to check what’s installed. Setup will ask before making further changes."
                 } else {
                     "The steps after the one marked did not run."
                 },
@@ -1347,7 +2027,7 @@ impl Setup {
                         "try-again",
                         if flow == Flow::Update && m.run.retry_check_only() {
                             "Check again"
-                        } else if cfg!(target_os = "android") && flow == Flow::Recover {
+                        } else if flow == Flow::Update || cfg!(target_os = "android") && flow == Flow::Recover {
                             "Review again"
                         } else {
                             "Try again"
@@ -1355,7 +2035,9 @@ impl Setup {
                         true,
                         cx,
                         |this, _, cx| {
-                            if cfg!(target_os = "android") && this.flow == Some(Flow::Recover) {
+                            if this.flow == Some(Flow::Update) && !this.maintain.run.retry_check_only() {
+                                this.review_update_again(cx);
+                            } else if cfg!(target_os = "android") && this.flow == Some(Flow::Recover) {
                                 this.maintain.run = InstallStep::default();
                                 this.maintain.job = None;
                                 cx.notify();
@@ -1399,13 +2081,23 @@ impl Setup {
         let recoveries = m.recoveries();
         let mut content = div().flex().flex_col().gap_3();
         #[cfg(target_os = "android")]
-        if (self.backend == Backend::Usb || cfg!(feature = "lab")) && info.mode == Mode::Stock && info.unit.is_some() {
-            content = content.child(secondary_button("settings-load", "Import verified settings ZIP", cx,
-                |this, _, cx| this.import_settings(cx)));
+        if (self.backend == Backend::Usb || cfg!(feature = "lab"))
+            && info.mode == Mode::Stock
+            && info.unit.is_some()
+        {
+            content = content.child(secondary_button(
+                "settings-load",
+                "Import verified settings ZIP",
+                cx,
+                |this, _, cx| this.import_settings(cx),
+            ));
             if let Some(message) = self.mobile.recovery_message {
-                content = content.child(div()
-                    .text_color(theme::text_variant())
-                    .children(android_node(message, AndroidRole::Text)).child(message));
+                content = content.child(
+                    div()
+                        .text_color(theme::text_variant())
+                        .children(android_node(message, AndroidRole::Text))
+                        .child(message),
+                );
             }
         }
         if recoveries.is_empty() {
@@ -1488,35 +2180,33 @@ impl Setup {
         }
         if let Some(recovery) = m.recovery {
             if recovery == Recovery::ResetLogin {
-                content = content
-                    .child(field_label("What should Setup do?"))
-                    .child(
-                        choice_group()
-                            .child(choice_row(
-                                "reset-disable-auth",
-                                "Turn sign-in off",
-                                "Disables web UI sign-in while keeping existing accounts, so you \
+                content = content.child(field_label("What should Setup do?")).child(
+                    choice_group()
+                        .child(choice_row(
+                            "reset-disable-auth",
+                            "Turn sign-in off",
+                            "Disables web UI sign-in while keeping existing accounts, so you \
                                  can create or update your admin account in Setup or the web UI.",
-                                m.reset_disable,
-                                cx,
-                                |this, _| {
-                                    this.maintain.reset_disable = true;
-                                    this.maintain.reset_problem = None;
-                                },
-                            ))
-                            .child(choice_row(
-                                "reset-set-admin",
-                                "Set a new admin password",
-                                "Creates or updates the chosen admin account over SSH and keeps \
+                            m.reset_disable,
+                            cx,
+                            |this, _| {
+                                this.maintain.reset_disable = true;
+                                this.maintain.reset_problem = None;
+                            },
+                        ))
+                        .child(choice_row(
+                            "reset-set-admin",
+                            "Set a new admin password",
+                            "Creates or updates the chosen admin account over SSH and keeps \
                                  sign-in on.",
-                                !m.reset_disable,
-                                cx,
-                                |this, _| {
-                                    this.maintain.reset_disable = false;
-                                    this.maintain.reset_problem = None;
-                                },
-                            )),
-                    );
+                            !m.reset_disable,
+                            cx,
+                            |this, _| {
+                                this.maintain.reset_disable = false;
+                                this.maintain.reset_problem = None;
+                            },
+                        )),
+                );
                 if !m.reset_disable {
                     if let Some(problem) = m.reset_problem {
                         content = content.child(problem_card(
@@ -1595,10 +2285,16 @@ impl Setup {
         let job = m.job(Flow::Recover);
         #[cfg(target_os = "android")]
         let job = if self.backend == Backend::Usb && info.unit.is_none() {
-            content = content.child(problem_card("Hub identity unavailable".into(),
-                "Reconnect with the existing owner key before starting recovery.".into()));
+            content = content.child(problem_card(
+                "Hub identity unavailable".into(),
+                "Reconnect with the existing owner key before starting recovery.".into(),
+            ));
             None
-        } else if self.mobile.busy { None } else { job };
+        } else if self.mobile.busy {
+            None
+        } else {
+            job
+        };
         // No saved system found: the way on is to choose it, not a button that does nothing.
         let choose = cfg!(not(target_os = "android"))
             && m.recovery == Some(Recovery::Bluetooth)
@@ -1613,7 +2309,11 @@ impl Setup {
         step_layout(
             self.narrow,
             hub_illustration(HubLook::Idle),
-            if cfg!(target_os = "android") { "Recover this Hub" } else { "How should your Hub be recovered?" },
+            if cfg!(target_os = "android") {
+                "Recover this Hub"
+            } else {
+                "How should your Hub be recovered?"
+            },
             match &info.version {
                 version if cfg!(target_os = "android") => {
                     let system = match version {
@@ -1621,7 +2321,10 @@ impl Setup {
                         None if info.mode == Mode::Stock => "Logitech firmware".into(),
                         None => format!("Linux {}", info.kernel_shown()),
                     };
-                    format!("{} · {system}. Choose a backup for this Hub from app storage.", info.address)
+                    format!(
+                        "{} · {system}. Choose a backup for this Hub from app storage.",
+                        info.address
+                    )
                 }
                 Some(v) => format!(
                     "The Hub at {} runs Harmony-NG {v}. The backups are those in the backups \
@@ -1642,19 +2345,25 @@ impl Setup {
             content.when(job.is_some(), |c| c.child(phase_list(preview, false))),
             footer(
                 back,
-                primary_button("start", start_label, job.is_some() || choose, cx, move |this, _, cx| {
-                    #[cfg(target_os = "android")]
-                    if !this.mobile.busy {
-                        this.mobile.review_recovery = true;
-                        cx.notify();
-                    }
-                    #[cfg(not(target_os = "android"))]
-                    if choose {
-                        this.choose_bluetooth_backup(cx)
-                    } else {
-                        this.start_job(cx)
-                    }
-                }),
+                primary_button(
+                    "start",
+                    start_label,
+                    job.is_some() || choose,
+                    cx,
+                    move |this, _, cx| {
+                        #[cfg(target_os = "android")]
+                        if !this.mobile.busy {
+                            this.mobile.review_recovery = true;
+                            cx.notify();
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        if choose {
+                            this.choose_bluetooth_backup(cx)
+                        } else {
+                            this.start_job(cx)
+                        }
+                    },
+                ),
             ),
         )
         .into_any_element()
@@ -1663,19 +2372,18 @@ impl Setup {
     /// Where the backup can be when it is not in this Setup's folder, and the way to choose it.
     fn bluetooth_choice(&self, content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         let m = &self.maintain;
-        let content = content
-            .when(m.bluetooth_backups.is_empty(), |c| {
-                c.child(notice_card(
-                    theme::primary(),
-                    "No saved system was found for this Hub",
-                    if cfg!(target_os = "android") {
-                        "Use Setup on the computer that first installed Harmony-NG."
-                    } else {
-                        "Choose root.bin from the first install. It is in the folder you installed \
+        let content = content.when(m.bluetooth_backups.is_empty(), |c| {
+            c.child(notice_card(
+                theme::primary(),
+                "No saved system was found for this Hub",
+                if cfg!(target_os = "android") {
+                    "Use Setup on the computer that first installed Harmony-NG."
+                } else {
+                    "Choose root.bin from the first install. It is in the folder you installed \
                          from, under backups, in the folder named after the Hub's address and date."
-                    },
-                ))
-            });
+                },
+            ))
+        });
         #[cfg(not(target_os = "android"))]
         let content = content.when(!m.bluetooth_backups.is_empty(), |c| {
             c.child(div().flex().child(secondary_button(
@@ -1743,7 +2451,12 @@ impl Setup {
     /// Show the actual archive and effect before a recovery can change the
     /// Hub. Put Cancel under the previous action to make double taps safe.
     #[cfg(target_os = "android")]
-    fn confirm_recovery(&self, info: &HubInfo, selection: Job, cx: &mut Context<Self>) -> AnyElement {
+    fn confirm_recovery(
+        &self,
+        info: &HubInfo,
+        selection: Job,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (action, effect, file) = match &selection {
             Job::RestoreSetup { backup, network } => (
                 "Confirm restore",
@@ -1783,10 +2496,17 @@ impl Setup {
         };
         let mut body = div().flex().flex_col().gap_3();
         if let Some(name) = file.and_then(|p| p.file_name()) {
-            body = body.child(notice_card(theme::primary(), "Selected backup",
-                super::stock_backup::wrapped_path(std::path::Path::new(name))));
+            body = body.child(notice_card(
+                theme::primary(),
+                "Selected backup",
+                super::stock_backup::wrapped_path(std::path::Path::new(name)),
+            ));
         }
-        body = body.child(notice_card(theme::warning(), "Check before continuing", effect));
+        body = body.child(notice_card(
+            theme::warning(),
+            "Check before continuing",
+            effect,
+        ));
         let address = info.address.clone();
         let unit = info.unit;
         let target = if self.backend == Backend::Simulated {
@@ -1794,23 +2514,40 @@ impl Setup {
         } else {
             format!("Selected Hub at {address}")
         };
-        step_layout(true, div(), "Review recovery", target, body, footer(
-            Some(secondary_button("recovery-apply", action, cx, move |this, _, cx| {
-                let same = this.maintain.info.as_ref().is_some_and(|h| h.address == address && h.unit == unit);
-                if this.mobile.review_recovery && !this.mobile.busy && same
-                    && (unit.is_some() || this.backend == Backend::Simulated)
-                    && this.maintain.job(Flow::Recover).as_ref() == Some(&selection)
-                {
+        step_layout(
+            true,
+            div(),
+            "Review recovery",
+            target,
+            body,
+            footer(
+                Some(
+                    secondary_button("recovery-apply", action, cx, move |this, _, cx| {
+                        let same = this
+                            .maintain
+                            .info
+                            .as_ref()
+                            .is_some_and(|h| h.address == address && h.unit == unit);
+                        if this.mobile.review_recovery
+                            && !this.mobile.busy
+                            && same
+                            && (unit.is_some() || this.backend == Backend::Simulated)
+                            && this.maintain.job(Flow::Recover).as_ref() == Some(&selection)
+                        {
+                            this.mobile.review_recovery = false;
+                            this.start_job(cx);
+                        }
+                        cx.notify();
+                    })
+                    .into_any_element(),
+                ),
+                primary_button("recovery-cancel", "Cancel", true, cx, |this, _, cx| {
                     this.mobile.review_recovery = false;
-                    this.start_job(cx);
-                }
-                cx.notify();
-            }).into_any_element()),
-            primary_button("recovery-cancel", "Cancel", true, cx, |this, _, cx| {
-                this.mobile.review_recovery = false;
-                cx.notify();
-            }),
-        )).into_any_element()
+                    cx.notify();
+                }),
+            ),
+        )
+        .into_any_element()
     }
 
     pub fn finished_step(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1839,11 +2576,11 @@ impl Setup {
                 &m.stock_backups,
                 &m.bluetooth_backups,
             ]
-                .iter()
-                .flat_map(|l| l.iter())
-                .find(|b| b.path == path)
-                .map(|b| b.label.clone())
-                .unwrap_or_else(|| path.display().to_string())
+            .iter()
+            .flat_map(|l| l.iter())
+            .find(|b| b.path == path)
+            .map(|b| b.label.clone())
+            .unwrap_or_else(|| path.display().to_string())
         };
         let (question, help) = match &m.job {
             Some(Job::Update) => (
@@ -1953,6 +2690,10 @@ impl Setup {
         }
         if state.starts_with("start") {
             self.flow = None;
+            #[cfg(desktop_owner)]
+            if self.backend == Backend::Simulated {
+                self.apply_start_demo(state);
+            }
             return;
         }
         let flow = if state.starts_with("update") {
@@ -1970,6 +2711,8 @@ impl Setup {
             "192.168.1.50",
             #[cfg(desktop_owner)]
             None,
+            #[cfg(not(desktop_owner))]
+            None,
         )
         .map(|info| {
             let lists = (
@@ -1986,6 +2729,15 @@ impl Setup {
             .update(cx, |field, cx| field.set_text("192.168.1.50", cx));
         self.hub_found(found, cx);
         match state {
+            "update-current" if backend == Backend::Simulated => {
+                if let Some(info) = self.maintain.info.as_mut() {
+                    info.version = Some("4.1.2".into());
+                    info.health = Some(maintain::simulated_health("4.1.2", false));
+                    info.stable_version = info.version.clone();
+                    info.unit = UnitId::from_serial("20200101000000-123456");
+                    info.platform = "v4-time64".into();
+                }
+            }
             "update-newer" if backend == Backend::Simulated => {
                 if let Some(info) = self.maintain.info.as_mut() {
                     info.version = maintain::newer_preview_version();
@@ -2009,8 +2761,7 @@ impl Setup {
             "recover-bluetooth" | "recover-bluetooth-none" if backend == Backend::Simulated => {
                 let m = &mut self.maintain;
                 if let Some(health) = m.info.as_mut().and_then(|i| i.health.as_mut()) {
-                    health.bluetooth_files_missing =
-                        hng_core::hub::system::STOCK_FIRMWARE.to_vec();
+                    health.bluetooth_files_missing = hng_core::hub::system::STOCK_FIRMWARE.to_vec();
                 }
                 if state.ends_with("-none") {
                     m.bluetooth_backups.clear();
@@ -2184,14 +2935,64 @@ pub(crate) fn action_row(
         )
 }
 
+const USB_PICKER: bool = cfg!(desktop_owner);
+
+fn picker_problem(stop: &install::Stop, lan: bool) -> (String, String) {
+    use stock_backup::Diagnostic;
+    match stop.diagnostic {
+        Diagnostic::TrustChanged if lan => (
+            "This address may belong to another Hub".into(),
+            "Setup stopped because the Hub’s identity changed. Check the selected Hub and its address. You can connect it directly by USB and choose Look again. Saved network trust was left unchanged.".into(),
+        ),
+        Diagnostic::TrustMissing if lan => (
+            "This computer doesn’t recognize the Hub at this address".into(),
+            "Connect the Hub directly by USB and choose Look again, or use Owner access options to select the original trusted hosts file.".into(),
+        ),
+        _ => (stop.title.clone(), stop.detail.clone()),
+    }
+}
+
+/// Preselect only a single, unambiguous device. Never switch targets on refresh.
+/// Selection alone does not connect, approve a key or start a job.
+fn suggested_address<'a>(
+    choices: &'a [HubChoice],
+    current: &str,
+    initial: bool,
+) -> Option<&'a str> {
+    if !current.is_empty() {
+        return (!initial && !choices.iter().any(|c| c.usable && c.address == current))
+            .then_some("");
+    }
+    match choices {
+        [only] if only.usable && initial => Some(&only.address),
+        _ => None,
+    }
+}
+
 /// A Hub the "which Hub" step offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HubChoice {
+    // A discovery hint only. Owner access still needs independent verification.
+    unit: Option<UnitId>,
     pub address: String,
     pub name: String,
     pub detail: String,
+    pub version: Option<String>,
     /// What this flow can do with it: a Hub on Logitech's firmware only takes a recovery.
     pub usable: bool,
+}
+
+impl HubChoice {
+    fn refreshed_address<'a>(&self, choices: &'a [Self]) -> Option<&'a str> {
+        let mut matches = choices.iter().filter(|row| row.address == self.address);
+        let row = matches.next()?;
+        (self.usable
+            && row.usable
+            && row.name == self.name
+            && row.unit == self.unit
+            && matches.next().is_none())
+        .then_some(row.address.as_str())
+    }
 }
 
 /// The Hubs to pick from: those that answered on the network, by name, and the one plugged in
@@ -2199,16 +3000,45 @@ pub(crate) struct HubChoice {
 pub(crate) fn hub_choices(
     found: &[FoundHub],
     usb: Option<&HubStatus>,
+    usb_unit: Option<UnitId>,
     flow: Flow,
     history: &hng_core::hub::account::ram::Confirmed,
 ) -> Vec<HubChoice> {
     let usb_address = usb
         .and_then(|status| status.wifi.as_ref())
         .and_then(|wifi| wifi.address.clone());
+    let direct = found
+        .iter()
+        .find(|h| maintain::usb_address(&h.address.to_string()));
+    let conflicting_address = usb
+        .filter(|s| USB_PICKER && s.system != System::HarmonyNg)
+        .and_then(|_| usb_address.as_deref()?.parse::<std::net::Ipv4Addr>().ok());
+    let paired = direct.and_then(|_| {
+        found.iter().find(|h| {
+            let ip = h.address.to_string();
+            Some(h.address) != conflicting_address
+                && !maintain::usb_address(&ip)
+                && match usb_unit {
+                    Some(unit) => UnitId::from_serial(&h.id) == Some(unit),
+                    // An authenticated Hub may hide /api/status. Use only a
+                    // live HID report of the LAN address for display grouping.
+                    None => {
+                        usb.is_some_and(|s| s.system == System::HarmonyNg)
+                            && usb_address.as_deref() == Some(ip.as_str())
+                    }
+                }
+        })
+    });
     let mut choices: Vec<HubChoice> = found
         .iter()
-        .map(|hub| {
-            let address = hub.address.to_string();
+        // A stock or unidentified USB Hub may still report a cached LAN address.
+        // Never offer that address as a second, upgradable Hub.
+        .filter(|h| Some(h.address) != conflicting_address)
+        .filter(|h| !paired.is_some_and(|lan| lan.address == h.address))
+        .map(|entry| {
+            let combined = paired.filter(|_| direct.is_some_and(|h| h.address == entry.address));
+            let hub = combined.unwrap_or(entry);
+            let mut address = hub.address.to_string();
             let memory = hng_core::hub::account::ram::label(
                 history.lookup(&hub.id, std::slice::from_ref(hub)),
             );
@@ -2216,24 +3046,56 @@ pub(crate) fn hub_choices(
                 Some(version) => format!("Online · {memory} · Harmony-NG {version} · {address}"),
                 None => format!("Online · {memory} · Harmony-NG · {address}"),
             };
-            if usb_address.as_deref() == Some(address.as_str()) {
+            if cfg!(desktop_owner) {
+                if hub.address == hng_core::remote::usb_net::HUB_IP {
+                    detail = format!(
+                        "USB  |  Harmony-NG {}  |  No Wi-Fi needed",
+                        hub.version.as_deref().unwrap_or("")
+                    );
+                } else {
+                    detail = detail.replacen("Online", "LAN", 1);
+                }
+            }
+            if combined.is_some() {
+                let via_usb = matches!(flow, Flow::Update | Flow::Recover);
+                let route = if via_usb { "via USB" } else { "via LAN" };
+                detail = format!(
+                    "USB + LAN · {address} · {memory} · Harmony-NG {} · {route}",
+                    hub.version.as_deref().unwrap_or("")
+                );
+                if via_usb {
+                    address = entry.address.to_string();
+                }
+            } else if direct.is_none() && usb_address.as_deref() == Some(address.as_str()) {
                 detail.push_str(" · plugged in here");
             }
             HubChoice {
+                unit: if direct.is_some_and(|h| h.address == entry.address) {
+                    usb_unit.or_else(|| UnitId::from_serial(&hub.id))
+                } else {
+                    UnitId::from_serial(&hub.id)
+                },
                 address,
                 name: hub.name.clone(),
                 detail,
+                version: hub.version.clone(),
                 usable: true,
             }
         })
         .collect();
     if let (Some(status), Some(address)) = (usb, usb_address) {
-        if !choices.iter().any(|c| c.address == address) {
+        if !(direct.is_some() && status.system == System::HarmonyNg)
+            && !choices.iter().any(|c| c.address == address)
+        {
             let stock = matches!(status.system, System::Stock { .. });
-            let usable = !stock || flow == Flow::Recover;
+            let usable = flow == Flow::Recover
+                || (!stock && (!USB_PICKER || status.system == System::HarmonyNg));
             choices.push(HubChoice {
+                unit: status.unit,
                 name: "The Hub plugged into this computer".to_owned(),
-                detail: if stock && !usable {
+                detail: if USB_PICKER && status.system == System::Unknown {
+                    format!("Firmware not identified · {address}")
+                } else if stock && !usable {
                     format!("Logitech firmware · {address}: install Harmony-NG on it first")
                 } else if stock {
                     format!("Logitech firmware · {address}")
@@ -2241,6 +3103,10 @@ pub(crate) fn hub_choices(
                     format!("Harmony-NG · {address}")
                 },
                 address,
+                version: match &status.system {
+                    System::Stock { version, .. } => version.clone(),
+                    _ => None,
+                },
                 usable,
             });
         }
@@ -2288,10 +3154,7 @@ fn hub_row(
         chosen,
         cx,
         move |this, cx| {
-            let address = address.clone();
-            this.maintain
-                .address
-                .update(cx, |field, cx| field.set_text(&address, cx));
+            this.select_hub_address(&address, false, cx);
         },
     )
     .into_any_element()
@@ -2407,11 +3270,136 @@ mod hub_list_tests {
     }
 
     #[test]
+    #[cfg(desktop_owner)]
+    fn direct_usb_without_wifi_is_available_for_updates_and_configuration() {
+        let mut usb = found("USB Hub", 1);
+        usb.address = hng_core::remote::usb_net::HUB_IP;
+        usb.id.clear();
+        for flow in [Flow::Update, Flow::Plugins, Flow::Remotes] {
+            let list = hub_choices(&[usb.clone(), found("Theatre Hub", 245)], None, None, flow, &Default::default());
+            assert!(list[0].usable && list[0].detail.starts_with("USB"));
+            assert_eq!(list[0].address, "192.168.7.1");
+            assert_eq!(list[1].address, "10.0.0.245");
+            assert!(list[1].detail.starts_with("LAN"));
+        }
+    }
+
+    #[test]
+    #[cfg(desktop_owner)]
+    fn dual_connected_hub_is_one_choice_and_theatre_stays_separate() {
+        let mut direct = found("USB Hub", 1);
+        direct.address = hng_core::remote::usb_net::HUB_IP;
+        direct.id.clear();
+        let mut lan = found("Harmony Hub", 121);
+        lan.id = "20200101000000-123456".into();
+        let unit = UnitId::from_serial(&lan.id);
+        let rows = [direct, lan, found("Theatre Hub", 245)];
+        let usb = on_usb(System::HarmonyNg, "10.0.0.121");
+        for flow in [Flow::Update, Flow::Plugins, Flow::Remotes] {
+            for id in [unit, None] {
+                let list = hub_choices(&rows, Some(&usb), id, flow, &Default::default());
+                assert_eq!(list.len(), 2);
+                assert_eq!(list[0].name, "Harmony Hub");
+                assert!(list[0].detail.contains("USB + LAN"));
+                assert_eq!(
+                    list[0].address,
+                    if flow == Flow::Update {
+                        "192.168.7.1"
+                    } else {
+                        "10.0.0.121"
+                    }
+                );
+                assert_eq!(list[1].name, "Theatre Hub");
+            }
+        }
+        let other = UnitId::from_serial("20200101000000-123457");
+        assert_eq!(
+            hub_choices(&rows, Some(&usb), other, Flow::Update, &Default::default()).len(),
+            3
+        );
+        assert_eq!(
+            hub_choices(&rows, None, None, Flow::Update, &Default::default()).len(),
+            3
+        );
+    }
+
+    #[cfg(desktop_owner)]
+    #[test]
+    fn manual_input_dismisses_the_old_problem_and_invalid_submit_does_not_connect() {
+        let mut app = gpui::TestAppContext::single();
+        let win = app.add_window(|w, cx| Setup::with_backend(Backend::Simulated, w, cx));
+        win.update(&mut app, |view, _, cx| {
+            view.flow = Some(Flow::Update);
+            view.step = HUB;
+            view.maintain.nearby = Some(vec![found("Den", 4)]);
+            view.select_hub_address("", true, cx);
+            view.maintain.problem = Some(install::Stop::new("Previous Hub", "Old message"));
+            view.maintain
+                .address
+                .update(cx, |f, cx| f.set_text("http://bad-address/", cx));
+        })
+        .unwrap();
+        win.update(&mut app, |view, _, cx| {
+            assert!(view.maintain.problem.is_none());
+            view.look_at_hub(cx);
+            assert!(!view.maintain.looking);
+            let _ = view.hub_step(Flow::Update, cx);
+            view.select_hub_address("10.0.0.4", false, cx);
+            assert_eq!(
+                view.selected_hub_name(Flow::Update, "10.0.0.4").as_deref(),
+                Some("Den")
+            );
+            assert!(view.selected_hub_name(Flow::Update, "10.0.0.5").is_none());
+            assert!(!view.maintain.manual_address);
+            assert!(!view.maintain.looking);
+            assert!(!view.maintain.run.running);
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn suggest_only_a_single_usable_hub_and_never_switch_on_refresh() {
+        let mut list = hub_choices(
+            &[found("Den", 4)],
+            None,
+            None,
+            Flow::Update,
+            &Default::default(),
+        );
+        assert_eq!(suggested_address(&list, "", true), Some("10.0.0.4"));
+        assert_eq!(suggested_address(&list, "10.0.0.5", true), None);
+        assert_eq!(suggested_address(&list, "10.0.0.4", false), None);
+        assert_eq!(suggested_address(&list, "10.0.0.5", false), Some(""));
+        assert_eq!(suggested_address(&list, "", false), None);
+        list.push(list[0].clone());
+        assert_eq!(suggested_address(&list, "", true), None);
+        list.pop();
+        list[0].usable = false;
+        assert_eq!(suggested_address(&list, "", true), None);
+        assert_eq!(suggested_address(&[], "", true), None);
+    }
+
+    #[test]
+    fn network_trust_problems_have_distinct_recovery_without_overriding_other_errors() {
+        use stock_backup::Diagnostic;
+        let mut stop = install::Stop::new("Original", "Detail");
+        assert_eq!(picker_problem(&stop, true).0, "Original");
+        stop.diagnostic = Diagnostic::TrustChanged;
+        assert!(picker_problem(&stop, true).1.contains("identity changed"));
+        assert_eq!(picker_problem(&stop, false).0, "Original");
+        stop.diagnostic = Diagnostic::TrustMissing;
+        assert!(picker_problem(&stop, true)
+            .1
+            .contains("Owner access options"));
+    }
+
+    #[test]
     fn network_hubs_are_named_and_the_usb_one_is_marked() {
         let usb = on_usb(System::HarmonyNg, "10.0.0.121");
         let list = hub_choices(
             &[found("Living Room", 121), found("Theatre Hub", 245)],
             Some(&usb),
+            None,
             Flow::Plugins,
             &Default::default(),
         );
@@ -2423,6 +3411,24 @@ mod hub_list_tests {
         assert!(!list[1].detail.contains("plugged"));
     }
 
+    #[cfg(desktop_owner)]
+    #[test]
+    fn conflicting_lan_advertisement_cannot_turn_a_stock_or_unknown_hub_into_an_update() {
+        for system in [detect::simulated_hub(None).system, System::Unknown] {
+            let usb = on_usb(system, "10.0.0.121");
+            let list = hub_choices(
+                &[found("Old name", 121), found("Theatre", 245)],
+                Some(&usb),
+                None,
+                Flow::Update,
+                &Default::default(),
+            );
+            assert_eq!(list.len(), 2);
+            assert!(list[0].usable && list[0].name == "Theatre");
+            assert!(!list[1].usable && list[1].address == "10.0.0.121");
+        }
+    }
+
     #[test]
     fn a_stock_hub_on_usb_is_offered_for_a_recovery_only() {
         let stock = System::Stock {
@@ -2430,10 +3436,10 @@ mod hub_list_tests {
             skin: Some(97),
         };
         let usb = on_usb(stock, "10.0.0.121");
-        let plugins = hub_choices(&[], Some(&usb), Flow::Plugins, &Default::default());
+        let plugins = hub_choices(&[], Some(&usb), None, Flow::Plugins, &Default::default());
         assert!(!plugins[0].usable);
         assert!(plugins[0].detail.contains("install Harmony-NG on it first"));
-        assert!(hub_choices(&[], Some(&usb), Flow::Recover, &Default::default())[0].usable);
-        assert!(hub_choices(&[], None, Flow::Plugins, &Default::default()).is_empty());
+        assert!(hub_choices(&[], Some(&usb), None, Flow::Recover, &Default::default())[0].usable);
+        assert!(hub_choices(&[], None, None, Flow::Plugins, &Default::default()).is_empty());
     }
 }

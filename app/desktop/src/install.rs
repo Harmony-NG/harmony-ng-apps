@@ -111,15 +111,33 @@ pub enum OldSetup {
     StartFresh,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Medium {
+    Usb,
+    Lan,
+}
+
 /// What the install needs to know about the Hub.
 #[derive(Debug, Clone)]
 pub struct Target {
+    pub medium: Medium,
+    pub lan_model: Option<&'static str>,
     pub unit: Option<UnitId>,
     /// The Hub's address on the network.
     pub address: String,
     pub old_setup: OldSetup,
     /// Try again after phases went through: a Hub that runs Harmony-NG is this install's.
     pub resume: bool,
+    /// True when a LAN Hub is already running Linux 6.18 and only needs Harmony-NG deployed.
+    pub switched_618: bool,
+    /// Temporary known_hosts pin when the Hub changed DHCP IP across the Linux 6.18 reboot.
+    pub relocated_hosts: Option<std::sync::Arc<tempfile::NamedTempFile>>,
+}
+
+impl Target {
+    pub fn is_lan(&self) -> bool {
+        self.medium == Medium::Lan
+    }
 }
 
 /// What a finished install found.
@@ -138,6 +156,8 @@ pub struct Ran {
     pub installed: Option<Installed>,
     /// What became of the Logitech setup on the Hub, from the deploy.
     pub setup: Option<SetupDone>,
+    /// Set when `switch_system` rediscovered the Hub at a new LAN IP using its pinned host key.
+    pub relocated: Option<(String, std::sync::Arc<tempfile::NamedTempFile>)>,
 }
 
 impl Ran {
@@ -146,6 +166,7 @@ impl Ran {
             summary: summary.into(),
             installed: None,
             setup: None,
+            relocated: None,
         }
     }
 }
@@ -219,13 +240,13 @@ pub fn run(
                 progress("checking the Hub".to_owned());
                 find_on_network(target)
             }
-            #[cfg(desktop_owner)]
+            #[cfg(all(desktop_owner, not(factory_install)))]
             Phase::Key => {
                 approval.ok_or_else(identity_stop)?.owner_paths()?;
                 Ok(Ran::done("existing owner files checked"))
             }
-            #[cfg(not(desktop_owner))]
-            Phase::Key => owner_key(),
+            #[cfg(any(not(desktop_owner), factory_install))]
+            Phase::Key => owner_key(target),
             #[cfg(feature = "owner-setup")]
             Phase::Root => verify_owner_access(target, approval.ok_or_else(identity_stop)?),
             #[cfg(not(feature = "owner-setup"))]
@@ -255,9 +276,17 @@ fn not_an_install_phase(phase: Phase) -> Stop {
 pub(crate) struct SshSetup {
     #[cfg(desktop_owner)]
     revision: crate::owner_files::Files,
+    #[cfg(desktop_owner)]
+    pub usb_pin: Option<std::sync::Arc<tempfile::NamedTempFile>>,
     pub key: PathBuf,
     pub known_hosts: PathBuf,
     pub folder: PathBuf,
+    /// The other owner keys on this computer, tried in turn when the Hub refuses `key`.
+    #[cfg(any(not(desktop_owner), factory_install))]
+    pub others: Vec<PathBuf>,
+    /// The Hub, when known: the key it takes is remembered for it.
+    #[cfg(any(not(desktop_owner), factory_install))]
+    pub device: Option<owner_key::Device>,
 }
 
 #[cfg(desktop_owner)]
@@ -267,17 +296,47 @@ impl std::fmt::Debug for SshSetup {
     }
 }
 
+#[cfg(any(desktop_owner, test))]
 pub(crate) fn ssh_setup() -> Result<SshSetup, Stop> {
-    let key = owner_key::ssh_dir()
-        .and_then(|dir| owner_key::find(&dir))
-        .map_err(|e| Stop::new("This computer's key cannot be read", format!("{e}.")))?
-        .ok_or_else(|| {
-            Stop::new(
-                "This computer's key is gone",
-                "The Hub was opened for this computer's harmony_owner key in .ssh of your home \
-                 folder, and it is not there any more. Put it back and try again.",
-            )
-        })?;
+    ssh_setup_for(None, None)
+}
+
+/// [`ssh_setup`] for one Hub: `chosen` (a key picked in Setup) first, else the key remembered
+/// for the Hub `unit`, else the newest `harmony_owner` key; the other owner keys on this
+/// computer are tried after it.
+pub(crate) fn ssh_setup_for(unit: Option<UnitId>, chosen: Option<&Path>) -> Result<SshSetup, Stop> {
+    let device = unit.map(owner_key::Device::hub);
+    let dir = owner_key::ssh_dir()
+        .map_err(|e| Stop::new("This computer's key cannot be read", format!("{e}.")))?;
+    let first = match chosen {
+        Some(path) => owner_key::open(path).map(Some),
+        None => owner_key::for_device(&dir, device.as_ref()),
+    }
+    .map_err(|e| {
+        Stop::new(
+            "The owner key for this Hub cannot be read",
+            format!("{e}. Choose the key this Hub was opened with, or put the file back."),
+        )
+    })?
+    .map(|key| key.private_path);
+    #[cfg(desktop_owner)]
+    let first = first.or_else(|| crate::owner_files::usb::standard_key(&dir));
+    // Automatic Setup access is restricted to Harmony owner files unless factory_install is enabled.
+    #[cfg(all(desktop_owner, not(factory_install)))]
+    let mut others: Vec<PathBuf> = Vec::new();
+    #[cfg(any(not(desktop_owner), factory_install))]
+    let mut others = owner_key::candidates(&dir);
+    let key = first.or_else(|| (!others.is_empty()).then(|| others.remove(0))).ok_or_else(|| {
+        Stop::new(
+            "This computer's key is gone",
+            "The Hub was opened for this computer's harmony_owner key in .ssh of your home \
+             folder, and it is not there any more. Put it back, or choose the key this Hub \
+             was opened with, and try again.",
+        )
+    })?;
+    others.retain(|k| *k != key);
+    #[cfg(all(desktop_owner, not(factory_install)))]
+    let _ = (others, device);
     let known_hosts = ssh::known_hosts_file().ok_or_else(|| {
         Stop::new(
             "This computer has no home folder for SSH",
@@ -292,19 +351,34 @@ pub(crate) fn ssh_setup() -> Result<SshSetup, Stop> {
     })?;
     Ok(SshSetup {
         #[cfg(desktop_owner)]
-        revision: crate::owner_files::files(Some(&key.private_path), Some(&known_hosts))?,
-        key: key.private_path,
+        usb_pin: None,
+        #[cfg(desktop_owner)]
+        revision: crate::owner_files::files(Some(&key), Some(&known_hosts))?,
+        key,
         known_hosts,
         folder,
+        #[cfg(any(not(desktop_owner), factory_install))]
+        others,
+        #[cfg(any(not(desktop_owner), factory_install))]
+        device,
     })
 }
 
 /// First installation is tied to the files used to authenticate the backup.
 /// Upgrade and recovery continue to use their existing access settings.
-#[cfg(desktop_owner)]
+#[cfg(all(desktop_owner, not(factory_install)))]
 fn install_ssh(receipt: &crate::stock_backup::Approval) -> Result<SshSetup, Stop> {
     let (key, known_hosts) = receipt.owner_paths()?;
     selected_ssh(key, known_hosts)
+}
+
+#[cfg(all(desktop_owner, factory_install))]
+fn install_ssh(receipt: &crate::stock_backup::Approval) -> Result<SshSetup, Stop> {
+    if receipt.has_owner_files() {
+        let (key, known_hosts) = receipt.owner_paths()?;
+        return selected_ssh(key, known_hosts);
+    }
+    ssh_setup_for(receipt.unit(), None)
 }
 
 /// Capture file identities on the worker that opens the SSH connection.
@@ -314,15 +388,36 @@ pub(crate) fn selected_ssh(key: PathBuf, known_hosts: PathBuf) -> Result<SshSetu
     let folder = backup::harmony_folder().ok_or_else(|| files_stop("Release folder not found"))?;
     Ok(SshSetup {
         revision,
+        usb_pin: None,
         key,
         known_hosts,
         folder,
+        #[cfg(factory_install)]
+        others: Vec::new(),
+        #[cfg(factory_install)]
+        device: None,
     })
 }
 
+/// Only after the user confirmed the displayed USB identity. The pin is
+/// scoped to this operation and never replaces any permanent trust record.
+#[cfg(desktop_owner)]
+pub(crate) fn confirmed_usb(
+    identity: &ssh::UsbIdentity,
+    key: PathBuf,
+    hosts: Option<&Path>,
+) -> Result<SshSetup, Stop> {
+    let pin = identity
+        .confirmed_pin(hosts)
+        .map_err(|e| Stop::new("Check the USB Hub identity", e))?;
+    let mut selected = selected_ssh(key, pin.path().into())?;
+    selected.usb_pin = Some(std::sync::Arc::new(pin));
+    Ok(selected)
+}
+
 #[cfg(not(desktop_owner))]
-fn install_ssh(_: &crate::stock_backup::Approval) -> Result<SshSetup, Stop> {
-    ssh_setup()
+fn install_ssh(receipt: &crate::stock_backup::Approval) -> Result<SshSetup, Stop> {
+    ssh_setup_for(receipt.unit(), None)
 }
 
 #[cfg(all(test, desktop_owner))]
@@ -335,10 +430,15 @@ fn reconnect_rejects_changed_owner_files() {
         std::fs::write(path, "fixture").unwrap();
     }
     let setup = SshSetup {
+        usb_pin: None,
         revision: crate::owner_files::files(Some(&key), Some(&known_hosts)).unwrap(),
         key,
         known_hosts,
         folder: dir.path().to_owned(),
+        #[cfg(factory_install)]
+        others: Vec::new(),
+        #[cfg(factory_install)]
+        device: None,
     };
     setup.confirm_files().unwrap();
     assert_eq!(format!("{setup:?}"), "verified owner files");
@@ -347,6 +447,11 @@ fn reconnect_rejects_changed_owner_files() {
 }
 
 impl SshSetup {
+    #[cfg(desktop_owner)]
+    pub(super) fn owner_revision(&self) -> crate::owner_files::Files {
+        self.revision
+    }
+
     #[cfg(desktop_owner)]
     fn confirm_files(&self) -> Result<(), SshError> {
         let files = crate::owner_files::files(Some(&self.key), Some(&self.known_hosts));
@@ -365,12 +470,41 @@ impl SshSetup {
         #[cfg(desktop_owner)]
         {
             self.confirm_files()?;
-            let session = ssh::Session::connect_trusted(host, &self.key, &self.known_hosts)?;
+            let session = if host.as_str() == "192.168.7.1" {
+                ssh::Session::connect_usb_hub(&self.key, &self.known_hosts)?
+            } else {
+                #[cfg(factory_install)]
+                {
+                    ssh::Session::connect_trusted_or_relocated(
+                        host,
+                        &self.key,
+                        &self.known_hosts,
+                    )?
+                }
+                #[cfg(not(factory_install))]
+                {
+                    ssh::Session::connect_trusted(host, &self.key, &self.known_hosts)?
+                }
+            };
             self.confirm_files()?;
             Ok(session)
         }
         #[cfg(not(desktop_owner))]
-        ssh::Session::connect(host, &self.key, &self.known_hosts)
+        self.connect_any(host).map(|(session, _)| session)
+    }
+
+    /// Logs in with `key`, else with the first of the other owner keys the Hub takes; the key
+    /// that got in is remembered for the Hub when it is known. Returns the session and that key.
+    #[cfg(any(not(desktop_owner), factory_install))]
+    pub(crate) fn connect_any(&self, host: &Host) -> Result<(ssh::Session, PathBuf), SshError> {
+        let keys = std::iter::once(self.key.clone()).chain(self.others.iter().cloned());
+        let (session, key) = owner_key::try_keys(keys, |key| {
+            ssh::Session::connect(host, key, &self.known_hosts)
+        })?;
+        if let Some(device) = &self.device {
+            remember_key(device, &key);
+        }
+        Ok((session, key))
     }
 
     fn connect_install(
@@ -378,7 +512,16 @@ impl SshSetup {
         host: &Host,
         _receipt: &crate::stock_backup::Approval,
     ) -> Result<ssh::Session, SshError> {
-        #[cfg(desktop_owner)]
+        self.connect_install_at(host, _receipt, None)
+    }
+
+    fn connect_install_at(
+        &self,
+        host: &Host,
+        _receipt: &crate::stock_backup::Approval,
+        relocated: Option<&Path>,
+    ) -> Result<ssh::Session, SshError> {
+        #[cfg(all(desktop_owner, not(factory_install)))]
         {
             // Especially important for wait_back, which can span a reboot.
             let unchanged = || {
@@ -390,12 +533,55 @@ impl SshSetup {
                 })
             };
             unchanged()?;
-            let session = ssh::Session::connect_trusted(host, &self.key, &self.known_hosts)?;
+            let hosts = relocated.unwrap_or(self.known_hosts.as_path());
+            let session = ssh::Session::connect_trusted(host, &self.key, hosts)?;
             unchanged()?;
             Ok(session)
         }
+        #[cfg(factory_install)]
+        {
+            if _receipt.has_owner_files() {
+                let unchanged = || {
+                    _receipt.owner_paths().map_err(|stop| {
+                        SshError::Local(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            stop.title,
+                        ))
+                    })
+                };
+                unchanged()?;
+                let session = if let Some(pin) = relocated {
+                    ssh::Session::connect_trusted(host, &self.key, pin)?
+                } else {
+                    ssh::Session::connect_trusted_or_relocated(
+                        host,
+                        &self.key,
+                        &self.known_hosts,
+                    )?
+                };
+                unchanged()?;
+                Ok(session)
+            } else if let Some(pin) = relocated {
+                ssh::Session::connect_trusted(host, &self.key, pin)
+            } else {
+                self.connect_any(host).map(|(session, _)| session)
+            }
+        }
         #[cfg(not(desktop_owner))]
-        ssh::Session::connect(host, &self.key, &self.known_hosts)
+        if let Some(pin) = relocated {
+            ssh::Session::connect_trusted(host, &self.key, pin)
+        } else {
+            self.connect_any(host).map(|(session, _)| session)
+        }
+    }
+}
+
+/// Remembers the key a Hub took. Best effort: a choice that cannot be written only means the
+/// other keys are tried again next time.
+#[cfg(any(not(desktop_owner), factory_install))]
+pub(crate) fn remember_key(device: &owner_key::Device, key: &Path) {
+    if let Ok(dir) = owner_key::ssh_dir() {
+        let _ = owner_key::remember(&dir, device, key);
     }
 }
 
@@ -409,7 +595,7 @@ pub(crate) fn has_owner_key() -> bool {
 
 /// Owner Setup only reads an existing key. Never create or install a key here.
 #[cfg(all(feature = "owner-setup", not(desktop_owner)))]
-fn owner_key() -> Result<Ran, Stop> {
+fn owner_key(_: &Target) -> Result<Ran, Stop> {
     let dir = owner_key::ssh_dir().map_err(|_| missing_key())?;
     require_owner_key(&dir)
 }
@@ -453,9 +639,10 @@ fn verify_owner_access(
 
 /// This computer's key for its Hubs, the one the Python tools use too; made when there is none.
 #[cfg(not(feature = "owner-setup"))]
-fn owner_key() -> Result<Ran, Stop> {
+fn owner_key(target: &Target) -> Result<Ran, Stop> {
+    let device = target.unit.map(owner_key::Device::hub);
     let key = owner_key::ssh_dir()
-        .and_then(|dir| owner_key::find_or_create(&dir))
+        .and_then(|dir| owner_key::find_or_create_for(&dir, device.as_ref()))
         .map_err(|e| {
             Stop::new(
                 "This computer's key for the Hub could not be made",
@@ -519,7 +706,12 @@ impl Target {
 
     fn verify_session(&self, remote: &mut dyn ssh::Remote) -> Result<(), Stop> {
         let expected = self.unit()?;
-        if UnitId::from_session(remote).map_err(|e| ssh_stop(&e))? != Some(expected) {
+        let found = if self.is_lan() && self.lan_model == Some("Pro 2400") {
+            UnitId::from_lan_session(remote)
+        } else {
+            UnitId::from_session(remote)
+        };
+        if found.map_err(|e| ssh_stop(&e))? != Some(expected) {
             return Err(identity_stop());
         }
         Ok(())
@@ -574,10 +766,22 @@ pub(crate) fn verify_update_bundle() -> Result<(), Stop> {
     verify_bundle(&folder).map_err(files_stop)
 }
 
+fn pro_payload(target: &Target, base: &Path) -> Result<Option<tempfile::TempDir>, Stop> {
+    #[cfg(desktop_owner)]
+    if target.is_lan() && target.lan_model == Some("Pro 2400") {
+        verify_bundle(base).map_err(files_stop)?;
+        return hng_core::release::stable::pro_install(base).map(Some).map_err(|e|
+            Stop::new("Could not verify the Pro 2400 firmware", format!("{e}. Check this computer's internet connection and the extracted Setup folder, then retry.")));
+    }
+    let _ = (target, base);
+    Ok(None)
+}
+
 fn preflight(target: &Target) -> Result<(), Stop> {
     let folder = backup::harmony_folder().ok_or_else(|| files_stop("Release folder not found"))?;
     validate_files(&folder)?;
     verify_bundle(&folder).map_err(files_stop)?;
+    pro_payload(target, &folder)?;
     let dir = target.backups(&folder)?;
     check_backup_dir(&dir).map_err(|e| {
         Stop::new(
@@ -588,29 +792,78 @@ fn preflight(target: &Target) -> Result<(), Stop> {
             ),
         )
     })?;
-    if !target.resume {
+    if !target.resume && !target.is_lan() {
         target.verify_usb(&status::over_usb().map_err(|e| usb_stop(&e))?)?;
     }
     Ok(())
 }
 
-/// Check the device again on the same USB handle used for the operation. After a
-/// system switch USB may be unavailable, so a retry needs a verified SSH session.
+/// Check the device again on the same USB handle used for the operation, or root
+/// over LAN when installing over Ethernet / Wi-Fi without USB. After a system switch
+/// USB may be unavailable, so a retry needs a verified SSH session.
 #[cfg(not(feature = "owner-setup"))]
 fn open_hub(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ran, Stop> {
     let host = host(target)?;
     if net::port_open(&host, root::SSH_PORT, Duration::from_secs(2)).unwrap_or(false) {
-        let setup = ssh_setup()?;
+        let setup = ssh_setup_for(target.unit, None)?;
+        let (mut session, _) = setup.connect_any(&host).map_err(|e| ssh_stop(&e))?;
+        target.verify_session(&mut session)?;
+        return Ok(Ran::done("verified this Hub over SSH"));
+    }
+    if target.is_lan() {
+        use hng_core::hub::lan_root::{self, Error as LanErr, Stage as LanStage};
+        let unit = target.unit()?;
+        let expected_model = target.lan_model.unwrap_or("Standard Hub");
+        let key = owner_key::ssh_dir()
+            .and_then(|dir| owner_key::find_or_create(&dir))
+            .map_err(|e| Stop::new("This computer's key is gone", format!("{e}.")))?;
+        let mut last = None;
+        let rooted =
+            lan_root::root_over_lan(&host, unit, expected_model, &key.public, &mut |stage| {
+                let words = match stage {
+                    LanStage::Connecting => "connecting over LAN".to_owned(),
+                    LanStage::Probing => "verifying Hub identity".to_owned(),
+                    LanStage::Arming => "arming SSH access".to_owned(),
+                    LanStage::Staging { sent, total } => {
+                        format!("sending the SSH server, {}%", sent * 100 / total.max(1))
+                    }
+                    LanStage::Triggering => "starting SSH on the Hub".to_owned(),
+                    LanStage::WaitingForSsh => "waiting for SSH on port 22".to_owned(),
+                };
+                if last.as_ref() != Some(&words) {
+                    progress(words.clone());
+                    last = Some(words);
+                }
+            })
+            .map_err(|e| match e {
+                LanErr::SerialMismatch
+                | LanErr::ModelMismatch { .. }
+                | LanErr::UnsupportedModel(_) => {
+                    Stop::new("Could not verify this Hub", e.to_string())
+                }
+                LanErr::AlreadyRooted => Stop::new(
+                    "Port 22 is already open",
+                    "Reconnect and verify the Hub's factory identity over SSH.",
+                ),
+                other => Stop::new("Could not open the Hub over LAN", other.to_string()),
+            })?;
+        let setup = ssh_setup_for(target.unit, None)?;
         let mut session = ssh::Session::connect(&host, &setup.key, &setup.known_hosts)
             .map_err(|e| ssh_stop(&e))?;
         target.verify_session(&mut session)?;
-        return Ok(Ran::done("verified this Hub over SSH"));
+        let note = if rooted.session_only {
+            format!("SSH open at {} (session-only until deploy)", target.address)
+        } else {
+            format!("SSH open at {}", target.address)
+        };
+        return Ok(Ran::done(note));
     }
     let opened = hng_core::usb::device::open_hub().map_err(|e| usb_stop(&e))?;
     let mut client = hng_core::usb::client::Client::new(opened.transport);
     target.verify_usb(&status::read(opened.model, &mut client).map_err(|e| usb_stop(&e))?)?;
+    let device = target.unit.map(owner_key::Device::hub);
     let key = owner_key::ssh_dir()
-        .and_then(|dir| owner_key::find_or_create(&dir))
+        .and_then(|dir| owner_key::find_or_create_for(&dir, device.as_ref()))
         .map_err(|e| Stop::new("This computer's key is gone", format!("{e}.")))?;
 
     let mut last = None;
@@ -645,6 +898,10 @@ fn open_hub(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ran, St
         ),
         RootError::Usb(usb) => usb_stop(&usb),
     })?;
+    // The Hub now lets in this key: the later phases log in with it.
+    if let Some(device) = &device {
+        remember_key(device, &key.private_path);
+    }
 
     progress("waiting for SSH, up to two minutes".to_owned());
     let wait = root::wait_for_ssh(&host).map_err(|e| {
@@ -676,7 +933,10 @@ fn open_hub(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ran, St
 /// retained for Hubs which already switched systems.
 fn verify_copy(target: &Target, receipt: &crate::stock_backup::Approval) -> Result<Ran, Stop> {
     receipt.verify_file(target)?;
-    if target.resume {
+    if receipt.is_resumed_618() {
+        return Ok(Ran::done("Already switched to Linux 6.18"));
+    }
+    if target.resume && !target.is_lan() {
         let setup = install_ssh(receipt)?;
         let dir = target.backups(&setup.folder)?;
         if !has_backup(&dir, target.unit()?) {
@@ -694,6 +954,76 @@ fn has_backup(dir: &Path, unit: UnitId) -> bool {
     })
 }
 
+/// Private `/24` sibling IPv4 addresses ordered by proximity to `ip`'s last octet.
+pub(crate) fn nearby_lan_ips(ip: std::net::Ipv4Addr) -> Vec<std::net::Ipv4Addr> {
+    if !ip.is_private() {
+        return Vec::new();
+    }
+    let [a, b, c, d] = ip.octets();
+    let mut out = Vec::with_capacity(253);
+    for delta in 1u16..=254 {
+        if let Some(low) = d.checked_sub(delta as u8) {
+            if delta <= d as u16 && low >= 1 {
+                out.push(std::net::Ipv4Addr::new(a, b, c, low));
+            }
+        }
+        if let Some(high) = (d as u16).checked_add(delta) {
+            if high <= 254 {
+                out.push(std::net::Ipv4Addr::new(a, b, c, high as u8));
+            }
+        }
+    }
+    out
+}
+
+/// Probe `nearby_lan_ips(orig_ip)` for port 22 and return the first host matching both the
+/// pinned SSH host key and the Hub's factory `UnitId`. Never modifies the user's `known_hosts`.
+fn find_relocated_hub(
+    orig_ip: std::net::Ipv4Addr,
+    target: &Target,
+    setup: &SshSetup,
+    pinned_keys: &[String],
+) -> Option<(String, std::sync::Arc<tempfile::NamedTempFile>, ssh::Session)> {
+    let candidates = nearby_lan_ips(orig_ip);
+    for chunk in candidates.chunks(16) {
+        let open_ips: Vec<std::net::Ipv4Addr> = std::thread::scope(|s| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .copied()
+                .map(|ip| {
+                    s.spawn(move || {
+                        let addr = std::net::SocketAddr::from((ip, root::SSH_PORT));
+                        std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(250))
+                            .is_ok()
+                            .then_some(ip)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|h| h.join().ok().flatten())
+                .collect()
+        });
+        for ip in open_ips {
+            let cand_ip = ip.to_string();
+            let Ok(cand_host) = Host::parse(&cand_ip) else {
+                continue;
+            };
+            let Ok(pin) = ssh::temp_known_hosts_for_ip(&cand_ip, pinned_keys) else {
+                continue;
+            };
+            let Ok(mut session) = ssh::Session::connect_trusted(&cand_host, &setup.key, pin.path())
+            else {
+                continue;
+            };
+            if target.verify_session(&mut session).is_ok() {
+                return Some((cand_ip, std::sync::Arc::new(pin), session));
+            }
+        }
+    }
+    None
+}
+
 /// The switch to the Linux 6.18 system, then the wait for its first boot.
 fn switch_system(
     target: &Target,
@@ -703,14 +1033,23 @@ fn switch_system(
     receipt.verify_file(target)?;
     let host = host(target)?;
     let setup = install_ssh(receipt)?;
-    let images = system::Files::in_folder(&setup.folder)
-        .load()
-        .map_err(|e| system_stop(&e))?;
+    let compact = pro_payload(target, &setup.folder)?;
+    let images = system::Files::in_folder(
+        compact
+            .as_ref()
+            .map_or(&setup.folder as &Path, |d| d.path()),
+    )
+    .load()
+    .map_err(|e| system_stop(&e))?;
     let backups = target.backups(&setup.folder)?;
 
     progress("connecting over SSH".to_owned());
     let mut session = setup
-        .connect_install(&host, receipt)
+        .connect_install_at(
+            &host,
+            receipt,
+            target.relocated_hosts.as_deref().map(|f| f.path()),
+        )
         .map_err(|e| ssh_stop(&e))?;
     target.verify_session(&mut session)?;
     let mut last = None;
@@ -731,7 +1070,13 @@ fn switch_system(
             last = Some(words);
         }
     };
-    let switched = match system::switch_from_stock(&mut session, &images, &backups, &mut words) {
+    let result = if target.is_lan() && target.lan_model == Some("Pro 2400") {
+        let root = backups.parent().ok_or_else(identity_stop)?;
+        system::switch_from_stock_lan(&mut session, &images, root, target.unit()?, &mut words)
+    } else {
+        system::switch_from_stock(&mut session, &images, &backups, &mut words)
+    };
+    let switched = match result {
         // Try again after the switch: done already
         Err(SystemError::NotStock {
             mode: Mode::Current,
@@ -739,11 +1084,43 @@ fn switch_system(
         other => other.map_err(|e| system_stop(&e))?,
     };
     drop(session);
+    let mut pinned_keys = ssh::pinned_keys_for_host(&setup.known_hosts, &target.address);
+    if let Some(sibling) = ssh::sibling_known_hosts(&setup.known_hosts) {
+        for key in ssh::pinned_keys_for_host(&sibling, &target.address) {
+            if !pinned_keys.contains(&key) {
+                pinned_keys.push(key);
+            }
+        }
+    }
+    let orig_ip = target.address.parse::<std::net::Ipv4Addr>().ok();
+    let mut attempts = 0u32;
+    let mut found_relocated: Option<(String, std::sync::Arc<tempfile::NamedTempFile>)> = None;
     let (mut back, kernel) = system::wait_back(
         &mut || {
-            setup
-                .connect_install(&host, receipt)
-                .map(|s| Box::new(s) as Box<dyn ssh::Remote>)
+            match setup.connect_install(&host, receipt) {
+                Ok(s) => Ok(Box::new(s) as Box<dyn ssh::Remote>),
+                Err(
+                    err @ (SshError::Connect { .. }
+                    | SshError::Broken { .. }
+                    | SshError::Timeout { .. }),
+                ) => {
+                    attempts += 1;
+                    if attempts >= 3 && attempts % 2 == 1 {
+                        if let (Some(ip), true, true) =
+                            (orig_ip, !pinned_keys.is_empty(), target.unit.is_some())
+                        {
+                            if let Some((new_ip, pin, s)) =
+                                find_relocated_hub(ip, target, &setup, &pinned_keys)
+                            {
+                                found_relocated = Some((new_ip, pin));
+                                return Ok(Box::new(s) as Box<dyn ssh::Remote>);
+                            }
+                        }
+                    }
+                    Err(err)
+                }
+                Err(other) => Err(other),
+            }
         },
         &mut std::thread::sleep,
         &mut words,
@@ -751,10 +1128,13 @@ fn switch_system(
     .map_err(|e| system_stop(&e))?;
     target.verify_session(back.as_mut())?;
     let done = system::finish(back.as_mut(), &images, switched, kernel, &mut words);
-    Ok(Ran::done(format!(
-        "Linux {}",
-        done.kernel.split('-').next().unwrap_or(&done.kernel)
-    )))
+    let short = done.kernel.split('-').next().unwrap_or(&done.kernel);
+    let mut ran = Ran::done(match &found_relocated {
+        Some((new_ip, _)) => format!("Linux {short} (moved to {new_ip})"),
+        None => format!("Linux {short}"),
+    });
+    ran.relocated = found_relocated;
+    Ok(ran)
 }
 
 pub fn system_stop(error: &SystemError) -> Stop {
@@ -817,7 +1197,12 @@ fn deploy_harmony(
     receipt.verify_file(target)?;
     let host = host(target)?;
     let setup = install_ssh(receipt)?;
-    let payload = deploy::Payload::in_folder(&setup.folder);
+    let compact = pro_payload(target, &setup.folder)?;
+    let payload = deploy::Payload::in_folder(
+        compact
+            .as_ref()
+            .map_or(&setup.folder as &Path, |d| d.path()),
+    );
     let request = deploy::Request {
         backups: Some(crate::maintain::writable_backups(&setup.folder)?),
         stock_setup: match target.old_setup {
@@ -827,12 +1212,21 @@ fn deploy_harmony(
         // the switch wrote these images: nothing to compare
         kernel_check: false,
         // A user-selected trust file is read-only.
-        known_hosts: (!cfg!(desktop_owner)).then(|| setup.known_hosts.clone()),
+        #[cfg(all(desktop_owner, not(factory_install)))]
+        known_hosts: None,
+        #[cfg(factory_install)]
+        known_hosts: (!receipt.has_owner_files()).then(|| setup.known_hosts.clone()),
+        #[cfg(not(desktop_owner))]
+        known_hosts: Some(setup.known_hosts.clone()),
     };
 
     progress("connecting over SSH".to_owned());
     let mut session = setup
-        .connect_install(&host, receipt)
+        .connect_install_at(
+            &host,
+            receipt,
+            target.relocated_hosts.as_deref().map(|f| f.path()),
+        )
         .map_err(|e| ssh_stop(&e))?;
     target.verify_session(&mut session)?;
     let mut last = None;
@@ -964,7 +1358,7 @@ pub(crate) fn ssh_stop(error: &SshError) -> Stop {
         SshError::HostKeyChanged { .. } => Stop::new(
             "The Hub is not the one this computer knows",
             format!("{error}."),
-        ),
+        ).with_diagnostic(crate::stock_backup::Diagnostic::TrustChanged),
         SshError::NotAuthorized { .. } => Stop::new(
             "The Hub does not know this computer's key",
             format!(
@@ -1025,6 +1419,50 @@ pub(crate) fn host_at(address: &str) -> Result<Host, Stop> {
 /// reaches it, and that it runs the stock firmware.
 fn find_on_network(target: &Target) -> Result<Ran, Stop> {
     let host = host(target)?;
+    if target.is_lan() {
+        if let Ok(found) = status::over_network(&host) {
+            return match found.system {
+                System::HarmonyNg if target.resume => Ok(Ran::done(format!(
+                    "at {}, Harmony-NG running",
+                    target.address
+                ))),
+                System::HarmonyNg => Err(Stop::new(
+                    "This Hub runs Harmony-NG already",
+                    "There is nothing to install. Its web UI updates it.",
+                )),
+                System::Stock { .. } => Ok(Ran::done(format!("at {}", target.address))),
+                System::Unknown => Err(Stop::new(
+                    "The Hub's answer is not the stock firmware's",
+                    "Start over and confirm the Hub's address and serial.",
+                )),
+            };
+        }
+        if net::port_open(&host, root::SSH_PORT, Duration::from_secs(2)).unwrap_or(false) {
+            return Ok(Ran::done(format!(
+                "at {}, {}",
+                target.address,
+                if target.resume {
+                    "mid-install"
+                } else {
+                    "SSH open"
+                }
+            )));
+        }
+        let probe = hng_core::hub::lan_control::probe_stock_over_lan(&host).map_err(|e| {
+            Stop::new(
+                format!("This computer cannot verify the Hub at {}", target.address),
+                e.to_string(),
+            )
+        })?;
+        hng_core::hub::lan_root::check_identity(
+            probe.unit,
+            &probe.skin,
+            target.unit()?,
+            target.lan_model.unwrap_or("Standard Hub"),
+        )
+        .map_err(|e| Stop::new("Could not verify this Hub", e.to_string()))?;
+        return Ok(Ran::done(format!("at {}", target.address)));
+    }
     let found = status::over_network(&host).map_err(|e| {
         // Try again mid-install: on its new system, before Harmony-NG, the Hub answers SSH only
         if target.resume
@@ -1070,7 +1508,16 @@ fn network_stop(target: &Target, e: &net::NetError) -> Stop {
 
 /// The end: Harmony-NG answers at the address, with its version and web UI.
 fn check_installed(target: &Target) -> Result<Ran, Stop> {
-    let mut ran = check_at(&target.address, true)?;
+    let pro = cfg!(desktop_owner)
+        && target.is_lan()
+        && target.lan_model == Some("Pro 2400");
+    let mut ran = check_at(&target.address, !pro)?;
+    if pro {
+        verify_version(
+            ran.installed.as_ref().and_then(|v| v.version.as_deref()),
+            hng_core::release::stable::PRO_VERSION,
+        )?;
+    }
     // A protected or still-starting RF service must never fail a completed Hub install.
     if let Some(hub) = &mut ran.installed {
         hub.remote_notice = check_touchscreens(&target.address);
@@ -1131,10 +1578,11 @@ pub(crate) fn check_at(address: &str, deployed: bool) -> Result<Ran, Stop> {
             remote_notice: None,
         }),
         setup: None,
+        relocated: None,
     })
 }
 
-fn verify_version(actual: Option<&str>, expected: &str) -> Result<(), Stop> {
+pub(crate) fn verify_version(actual: Option<&str>, expected: &str) -> Result<(), Stop> {
     if actual.map(|v| v.strip_prefix('v').unwrap_or(v)) != Some(expected) {
         return Err(Stop::new(
             "The new Hub version could not be confirmed",
@@ -1233,6 +1681,7 @@ fn simulated(phase: Phase, target: &Target, progress: &mut dyn FnMut(String)) ->
         summary,
         installed,
         setup,
+        relocated: None,
     })
 }
 
@@ -1248,6 +1697,7 @@ pub(crate) fn check_simulated(address: &str) -> Ran {
             remote_notice: None,
         }),
         setup: None,
+        relocated: None,
     }
 }
 
@@ -1342,10 +1792,14 @@ mod tests {
     fn a_reused_address_or_changed_address_is_not_the_selected_usb_hub() {
         let mut hub = crate::detect::simulated_hub(Some("Home".into()));
         let target = Target {
+            medium: Medium::Usb,
+            lan_model: None,
             unit: UnitId::from_serial("12345678901234-123456"),
             address: "192.168.1.50".into(),
             old_setup: OldSetup::Keep,
             resume: false,
+            switched_618: false,
+            relocated_hosts: None,
         };
         assert!(target.verify_usb(&hub).is_err());
         hub.unit = UnitId::from_serial("12345678901234-123457");
@@ -1388,16 +1842,55 @@ mod tests {
         }
         let mut session = Answer(Vec::new());
         let target = Target {
+            medium: Medium::Usb,
+            lan_model: None,
             unit: UnitId::from_serial("12345678901234-123456"),
             address: "192.168.1.50".into(),
             old_setup: OldSetup::Keep,
             resume: true,
+            switched_618: false,
+            relocated_hosts: None,
         };
         assert!(target.verify_session(&mut session).is_err());
         session.0 = b"harmony!\0\0\0\x06unitid\0\0\0\x1512345678901234-123457".to_vec();
         assert!(target.verify_session(&mut session).is_err());
         *session.0.last_mut().unwrap() = b'6';
         target.verify_session(&mut session).unwrap();
+    }
+
+    #[test]
+    fn lan_target_requires_matching_approval_and_verifies_ssh_identity() {
+        let target = Target {
+            medium: Medium::Lan,
+            lan_model: Some("Pro 2400"),
+            unit: UnitId::from_serial("12345678901234-123456"),
+            address: "192.168.1.51".into(),
+            old_setup: OldSetup::Keep,
+            resume: true,
+            switched_618: false,
+            relocated_hosts: None,
+        };
+        assert!(target.is_lan());
+        assert!(run(Backend::Usb, None, Phase::Backup, &target, &mut |_| {}).is_err());
+    }
+
+    #[test]
+    fn nearby_lan_ips_orders_closest_private_siblings_first() {
+        let ips = nearby_lan_ips(std::net::Ipv4Addr::new(192, 168, 1, 128));
+        assert_eq!(ips.len(), 253);
+        assert_eq!(
+            &ips[..4],
+            &[
+                std::net::Ipv4Addr::new(192, 168, 1, 127),
+                std::net::Ipv4Addr::new(192, 168, 1, 129),
+                std::net::Ipv4Addr::new(192, 168, 1, 126),
+                std::net::Ipv4Addr::new(192, 168, 1, 130),
+            ]
+        );
+        assert!(!ips.contains(&std::net::Ipv4Addr::new(192, 168, 1, 128)));
+        assert!(!ips.contains(&std::net::Ipv4Addr::new(192, 168, 1, 0)));
+        assert!(!ips.contains(&std::net::Ipv4Addr::new(192, 168, 1, 255)));
+        assert!(nearby_lan_ips(std::net::Ipv4Addr::new(8, 8, 8, 8)).is_empty());
     }
 
     #[test]
@@ -1450,10 +1943,14 @@ mod tests {
         let address = std::env::var("HNG_TEST_ADDRESS").unwrap();
         let hub = status::over_usb().unwrap();
         let target = Target {
+            medium: Medium::Usb,
+            lan_model: None,
             unit: hub.unit,
             address,
             old_setup: OldSetup::Keep,
             resume: false,
+            switched_618: false,
+            relocated_hosts: None,
         };
         target.verify_usb(&hub).unwrap();
         preflight(&target).unwrap();

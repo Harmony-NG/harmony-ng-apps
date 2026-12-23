@@ -131,13 +131,14 @@ impl Draft {
     }
     /// The device owns its list of inputs, and another app can change it
     /// while this draft is open.
-    pub fn check_inputs(&self, inventory: &Value) -> Check<()> {
+    pub fn check_inputs(&self, status: &Value, inventory: &Value) -> Check<()> {
         let rows = inventory.as_array().ok_or(INVALID)?;
+        let shape = inputs::Shape::of(status, rows);
         for (device, name) in self.new_inputs() {
             let known = rows
                 .iter()
                 .find(|row| id(&row["id"]).as_deref() == Some(device))
-                .is_some_and(|row| inputs::names(row).contains(&name));
+                .is_some_and(|row| inputs::names(row, shape).contains(&name));
             if !known {
                 return Err("The inputs of a device changed on the Hub. Discard the draft and refresh before choosing an input.");
             }
@@ -268,9 +269,9 @@ impl Draft {
             }
             if field == "controlPort"
                 && (original[field].as_i64().is_none()
-                    || !number(&self.value[field]).is_some_and(|v| (1..=7).contains(&v)))
+                    || !number(&self.value[field]).is_some_and(|v| (0..=0x7f).contains(&v)))
             {
-                return Err("Select at least one IR emitter.");
+                return Err("IR emitter mask out of range.");
             }
             if let Some((_, _, _, max)) = DELAYS.iter().find(|(key, ..)| *key == field) {
                 if !number(&self.value[field]).is_some_and(|v| (0..=*max).contains(&v)) {
@@ -345,6 +346,33 @@ mod tests {
         draft.value["controlPort"] = json!(2);
         assert_eq!(draft.validate(&latest), Err(STALE));
     }
+    #[test]
+    fn validates_seven_bit_pro_2400_emitter_masks() {
+        let before = json!({"id":"2","type":"IR","name":"Projector","controlPort":7});
+        let latest = json!([before]);
+        for valid in [0, 8, 32, 127] {
+            let mut draft = Draft {
+                kind: Kind::Device,
+                original: Some(before.clone()),
+                value: before.clone(),
+            };
+            draft.value["controlPort"] = json!(valid);
+            assert_eq!(
+                draft.validate(&latest).unwrap().unwrap(),
+                json!({"deviceId":"2","controlPort":valid})
+            );
+        }
+        let mut invalid = Draft {
+            kind: Kind::Device,
+            original: Some(before.clone()),
+            value: before,
+        };
+        invalid.value["controlPort"] = json!(128);
+        assert_eq!(
+            invalid.validate(&latest),
+            Err("IR emitter mask out of range.")
+        );
+    }
     fn watch(targets: Value) -> Draft {
         Draft::activity(
             &Activity::from_row(json!({"id":"2","name":"Watch","type":"Custom","icon":"Default","deviceIds":["1","2"],
@@ -402,10 +430,16 @@ mod tests {
     fn a_new_input_has_to_exist_on_the_device() {
         let row = |inputs: Value| json!([{"id":"1","name":"TV","inputSwitching":{"mode":"direct","inputs":inputs}}]);
         let mut draft = watch(json!({"2":"Old name"}));
-        assert!(draft.check_inputs(&row(json!(["HDMI1"]))).is_ok());
+        assert!(draft
+            .check_inputs(&json!({}), &row(json!(["HDMI1"])))
+            .is_ok());
         draft.set_input("1", Some("HDMI1")).unwrap();
-        assert!(draft.check_inputs(&row(json!(["HDMI1"]))).is_ok());
-        assert!(draft.check_inputs(&row(json!(["HDMI2"]))).is_err());
-        assert!(draft.check_inputs(&json!([])).is_err());
+        assert!(draft
+            .check_inputs(&json!({}), &row(json!(["HDMI1"])))
+            .is_ok());
+        assert!(draft
+            .check_inputs(&json!({}), &row(json!(["HDMI2"])))
+            .is_err());
+        assert!(draft.check_inputs(&json!({}), &json!([])).is_err());
     }
 }

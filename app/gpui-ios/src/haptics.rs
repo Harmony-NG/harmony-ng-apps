@@ -41,3 +41,14 @@ mod imp {
 }
 
 pub use imp::tap;
+
+/// The person's Reduce Motion setting, which GPUI's animations then follow.
+#[cfg(target_os = "ios")]
+pub fn reduce_motion() -> bool {
+    objc2_ui_kit::UIAccessibilityIsReduceMotionEnabled()
+}
+
+#[cfg(target_os = "android")]
+pub fn reduce_motion() -> bool {
+    hng_android_platform::animations_off()
+}

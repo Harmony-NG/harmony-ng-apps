@@ -24,8 +24,8 @@ use hng_core::hub::backup;
 use hng_core::hub::bt_firmware::{self, Bluetooth};
 use hng_core::hub::config_backup;
 use hng_core::hub::deploy::{self, StockSetup};
-use hng_core::hub::reset_auth::{self, ResetAction, ResetAuthError};
 use hng_core::hub::readiness::{self, Snapshot};
+use hng_core::hub::reset_auth::{self, ResetAction, ResetAuthError};
 use hng_core::hub::restore_stock;
 use hng_core::hub::rollback::{self, RollbackError};
 use hng_core::hub::setup_restore::{self, RestoreError};
@@ -93,6 +93,7 @@ impl Job {
 /// The Hub and the job.
 #[derive(Debug, Clone)]
 pub struct Target {
+    pub online: Option<Online>,
     #[cfg(desktop_owner)]
     pub(crate) access: Option<install::SshSetup>,
     pub unit: Option<UnitId>,
@@ -103,6 +104,10 @@ pub struct Target {
 /// A Hub on the network, as the app found it before the work.
 #[derive(Debug, Clone)]
 pub struct HubInfo {
+    pub(crate) bridge_ready: bool,
+    /// A complete signed release can match the Hub even when there's no upgrade route.
+    pub(crate) stable_version: Option<String>,
+    pub online: Option<Online>,
     #[cfg(desktop_owner)]
     pub(crate) access: Option<install::SshSetup>,
     pub unit: Option<UnitId>,
@@ -121,7 +126,98 @@ pub struct HubInfo {
     pub no_room: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Online {
+    pub release: hng_core::release::stable::Stable,
+    pub bridge: bool,
+    pc: std::sync::Arc<std::sync::OnceLock<hng_core::release::stable::HubFiles>>,
+    backup: std::sync::Arc<std::sync::OnceLock<hng_core::hub::update_plugins::Saved>>,
+    from: String,
+}
+
+fn upgrade_route(platform: &str, current: &str, latest: &str, bridge_ready: bool) -> Option<bool> {
+    use hng_core::hub::plugins::compare_versions;
+    let current = harmony_ng_4(current)?;
+    let latest = harmony_ng_4(latest)?;
+    if !compare_versions(latest, current).is_gt()
+        || !compare_versions(latest, install::preview_version()).is_gt()
+    {
+        return None;
+    }
+    match platform {
+        "v4" if !compare_versions(current, install::preview_version()).is_gt() => {
+            Some(current != install::preview_version() || !bridge_ready)
+        }
+        // Later v4 releases already contain the platform transition verifier.
+        "v4" if matches!(current, "4.0.6" | "4.0.7") => Some(false),
+        "v4-time64" => Some(false),
+        _ => None,
+    }
+}
+
 impl HubInfo {
+    pub fn check_stable(&mut self) -> Result<(), Stop> {
+        use hng_core::release::stable::{Failure, Stable};
+        self.stable_version = None;
+        self.online = None;
+        let Some(from) = self.version.as_deref() else {
+            return Ok(());
+        };
+        if self.mode != Mode::Current || self.unit.is_none() {
+            return Ok(());
+        }
+        let release = match Stable::latest() {
+            Ok(release) => release,
+            Err(Failure::Offline) if usb_address(&self.address) => return Err(Stop::new(
+                "Connect this computer to the internet",
+                "Setup needs to verify the latest signed release. The Hub can stay offline.")),
+            Err(Failure::Offline) => return Ok(()),
+            Err(Failure::Invalid) => return Err(Stop::new(
+                "Stable firmware could not be verified",
+                "Check the release signature and platform before trying again. No changes were made.",
+            )),
+        };
+        if release.hub_ready() {
+            self.stable_version = Some(release.version().to_owned());
+        }
+        if let Some(bridge) =
+            upgrade_route(&self.platform, from, release.version(), self.bridge_ready)
+        {
+            if !release.hub_ready() {
+                return Err(Stop::new(
+                    "Incomplete Hub release",
+                    "The signed manifest is missing required Hub files.",
+                ));
+            }
+            self.online = Some(Online {
+                release,
+                bridge,
+                pc: Default::default(),
+                backup: Default::default(),
+                from: from.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Compare the reported version only. A matching number does not attest to installed files.
+    pub(crate) fn matches_stable(&self) -> bool {
+        let (Some(current), Some(latest)) = (&self.version, &self.stable_version) else {
+            return false;
+        };
+        self.mode == Mode::Current
+            && self.unit.is_some()
+            && self.platform == "v4-time64"
+            && self.online.is_none()
+            && current.strip_prefix('v').unwrap_or(current) == latest
+    }
+
+    pub fn destination(&self) -> &str {
+        self.online
+            .as_ref()
+            .map_or(install::preview_version(), |o| o.release.version())
+    }
+
     /// Refuse unknown or incompatible installs before a system image can be written.
     /// Equal versions are intentional: upstream and the fork can have the same number.
     pub fn upgrade_issue(&self, backend: Backend, release: Option<&str>) -> Option<&'static str> {
@@ -136,28 +232,41 @@ impl HubInfo {
         if release != Some(install::preview_version()) {
             return Some("This download is incomplete or mixed with another release. Extract a fresh copy of Setup.");
         }
-        if self.platform != "v4" {
-            return Some("This package requires the v4 platform. Setup couldn't confirm a match. Keep your current firmware.");
-        }
         let Some(current) = self.version.as_deref() else {
-            return Some("Setup couldn't read the installed Harmony-NG version. Check this Hub before upgrading.");
+            return Some(if self.mode == Mode::Current {
+                "This Hub is already on Linux 6.18 and waiting to finish installation. Go back, choose Other connections → Pro 2400 over LAN, and enter this address to finish setup."
+            } else {
+                "Setup couldn't read the installed Harmony-NG version. Check this Hub before upgrading."
+            });
         };
-        let base = current
-            .trim_start_matches('v')
-            .split(['-', '+'])
-            .next()
-            .unwrap_or_default();
-        let parts: Vec<_> = base.split('.').collect();
-        if parts.len() != 3
-            || parts[0] != "4"
-            || parts.iter().any(|part| part.parse::<u32>().is_err())
-        {
+        let Some(base) = harmony_ng_4(current) else {
             return Some(
                 "This upgrade supports Harmony-NG 4.x on v4 Hubs. Keep your current installation.",
             );
+        };
+        if let Some(online) = &self.online {
+            if online.from != current
+                || upgrade_route(
+                    &self.platform,
+                    current,
+                    online.release.version(),
+                    self.bridge_ready,
+                ) != Some(online.bridge)
+            {
+                return Some("The Hub changed after review. Check it again before updating.");
+            }
+            return None;
         }
+        // Before the platform: a Hub moved to the Linux 6.18 system ("v4-time64", 4.0.8 and
+        // later) is newer than an older Setup's bundle, and that, not the platform, is the news.
         if hng_core::hub::plugins::compare_versions(base, install::preview_version()).is_gt() {
-            return Some("This Hub is newer than the bundled release. Use a newer Setup download to avoid a downgrade.");
+            return Some(NEWER_THAN_BUNDLE);
+        }
+        if self.platform == "v4-time64" {
+            return Some("This Hub runs the Linux 6.18 system, and the release in this Setup is for the older system. Update it from the Hub's web page: Settings, Hub, Software update.");
+        }
+        if self.platform != "v4" {
+            return Some("This package requires the v4 platform. Setup couldn't confirm a match. Keep your current firmware.");
         }
         None
     }
@@ -213,15 +322,49 @@ fn compatible_markers(markers: &str) -> bool {
     markers.split_whitespace().eq(["v4", "v4"])
 }
 
+/// The platform both markers name (the root file system's and the programs'), when they agree
+/// on one Setup knows: "v4" or "v4-time64" (the Linux 6.18 system). Else "unknown".
+fn platform_of(markers: &str) -> &'static str {
+    if compatible_markers(markers) {
+        "v4"
+    } else if markers.split_whitespace().eq(["v4-time64", "v4-time64"]) {
+        "v4-time64"
+    } else {
+        "unknown"
+    }
+}
+
+/// Shown when the Hub runs a newer Harmony-NG than the release this Setup carries.
+pub const NEWER_THAN_BUNDLE: &str = "Your Hub is newer than the files included with Setup. Setup will keep your installed version. Check your internet connection and try again to check for a newer release.";
+
+/// "4.1.2" from "v4.1.2-rc1+abc", when it is a Harmony-NG 4.x.y version.
+fn harmony_ng_4(version: &str) -> Option<&str> {
+    let base = version
+        .trim_start_matches('v')
+        .split(['-', '+'])
+        .next()
+        .unwrap_or_default();
+    let parts: Vec<_> = base.split('.').collect();
+    (parts.len() == 3 && parts[0] == "4" && parts.iter().all(|part| part.parse::<u32>().is_ok()))
+        .then_some(base)
+}
+
 /// Looks at the Hub over SSH: what it runs. Blocking.
+///
+/// `chosen` (full builds): an owner key picked in Setup, tried first; whichever key the Hub
+/// takes is remembered for it.
 pub fn look(
     backend: Backend,
     address: &str,
     #[cfg(desktop_owner)] access: Option<install::SshSetup>,
+    #[cfg(not(desktop_owner))] chosen: Option<PathBuf>,
 ) -> Result<HubInfo, Stop> {
     if backend == Backend::Simulated {
         std::thread::sleep(Duration::from_millis(800));
         return Ok(HubInfo {
+            bridge_ready: false,
+            stable_version: None,
+            online: None,
             #[cfg(desktop_owner)]
             access: None,
             unit: None,
@@ -238,7 +381,7 @@ pub fn look(
     #[cfg(desktop_owner)]
     let (mut session, setup) = connect_selected(address, access.as_ref())?;
     #[cfg(not(desktop_owner))]
-    let (mut session, _) = connect(address)?;
+    let (mut session, setup) = connect_for(address, None, chosen.as_deref())?;
     let run = |session: &mut ssh::Session, command: &str| {
         session
             .exec(command, b"", Duration::from_secs(30))
@@ -262,11 +405,7 @@ pub fn look(
         // init.sh defines *absent* platform markers as legacy v4. Never
         // treat an unreadable or contradictory marker as an absent one.
         let markers=run(&mut session, "for p in /rom/etc/harmony/platform /data/harmony/platform; do if [ -e \"$p\" ]; then cat \"$p\" || exit 1; else echo v4; fi; echo; done")?;
-        if compatible_markers(&markers) {
-            "v4".into()
-        } else {
-            "unknown".into()
-        }
+        platform_of(&markers).into()
     } else {
         String::new()
     };
@@ -279,10 +418,22 @@ pub fn look(
     let no_room = health
         .as_ref()
         .and_then(|health| no_room(&mut session, health).ok().flatten());
+    let unit = UnitId::from_session(&mut session).map_err(|e| install::ssh_stop(&e))?;
+    #[cfg(not(desktop_owner))]
+    if let Some(unit) = unit {
+        install::remember_key(&hng_core::owner_key::Device::hub(unit), &setup.key);
+    }
+    let bridge_ready = platform == "v4"
+        && version.as_deref().map(|v| v.trim_start_matches('v'))
+            == Some(install::preview_version())
+        && check_bridge(&mut session)?;
     Ok(HubInfo {
+        bridge_ready,
+        stable_version: None,
+        online: None,
         #[cfg(desktop_owner)]
         access: Some(setup),
-        unit: UnitId::from_session(&mut session).map_err(|e| install::ssh_stop(&e))?,
+        unit,
         address: address.to_owned(),
         tag,
         mode,
@@ -328,7 +479,9 @@ fn no_room(session: &mut dyn Remote, health: &Snapshot) -> Result<Option<String>
         Ok(_) => Ok(None),
         Err(readiness::RoomError::Blocked(why)) => Ok(Some(format!("{why}."))),
         Err(readiness::RoomError::Ssh(e)) => Err(install::ssh_stop(&e)),
-        Err(error @ readiness::RoomError::Local { .. }) => Err(install::files_stop(error.to_string())),
+        Err(error @ readiness::RoomError::Local { .. }) => {
+            Err(install::files_stop(error.to_string()))
+        }
     }
 }
 
@@ -561,7 +714,10 @@ pub fn run(
     progress: &mut dyn FnMut(String),
 ) -> Result<Ran, Stop> {
     if cfg!(feature = "existing-hub") && (target.job != Job::Update || !UPDATE.contains(&phase)) {
-        return Err(Stop::new("Updates only", "Use Review update to back up and update an existing Harmony-NG Hub."));
+        return Err(Stop::new(
+            "Updates only",
+            "Use Review update to back up and update an existing Harmony-NG Hub.",
+        ));
     }
     if backend == Backend::Simulated {
         return simulated(phase, target, progress);
@@ -572,14 +728,59 @@ pub fn run(
         install::verify_update_bundle()?;
     }
     match phase {
-        Phase::Reach => reach(target),
+        Phase::Reach => {
+            let reached = reach(target)?;
+            if usb_address(&target.address) {
+                if let Some(o) = target.online.as_ref().filter(|o| o.pc.get().is_none()) {
+                    progress(format!(
+                        "downloading and verifying {} on this computer",
+                        o.release.version()
+                    ));
+                    let files=o.release.hub_files(true).map_err(|_| Stop::new(
+                        "Could not verify the USB update","Check this computer's internet connection and try again. Nothing was written."))?;
+                    let _ = o.pc.set(files);
+                }
+            }
+            Ok(reached)
+        }
         Phase::SetupBackup => back_up_setup(target, progress),
+        Phase::SystemUpdate if target.online.as_ref().is_some_and(|o| !o.bridge) => {
+            Ok(Ran::done("The signed updater will check the system images"))
+        }
         Phase::SystemUpdate => update_system(target, progress),
+        Phase::Update if target.online.is_some() => update_online(target, progress),
         Phase::Update => update_harmony(target, progress),
         Phase::Check => {
-            let mut checked = install::check_at(&target.address, target.job == Job::Update)?;
+            let mut checked = if let Some(online) = &target.online {
+                let version = online.release.version();
+                progress(format!("waiting for signed {version} and the Hub services"));
+                let checked = wait_verified(target, version)?;
+                let (mut session, setup) = target.connect()?;
+                if Some(recovery_unit(&mut session)?) != target.unit {
+                    return Err(install::identity_stop());
+                }
+                if usb_address(&target.address) {
+                    progress("checking the Hub's icons after restart".into());
+                    usb_icons(target, &setup.folder)?.restore(&mut session).map_err(|_| {
+                        Stop::new(
+                            "Hub updated, icon recovery needs attention",
+                            "Keep this Setup folder and reconnect the same Hub. Check again to finish restoring its icons.",
+                        )
+                    })?;
+                }
+                progress("checking plugin programs after restart".into());
+                online.backup.get().ok_or_else(install::identity_stop)?
+                    .finish(&mut session)
+                    .map_err(|_|Stop::new("Hub updated, plugin recovery needs attention",
+                        "Keep this Setup folder. Check the Hub's plugins and use Check again. Do not uninstall plugins or erase their pairings."))?;
+                checked
+            } else {
+                install::check_at(&target.address, target.job == Job::Update)?
+            };
             if target.job == Job::Update {
-                verify_fork(target)?;
+                if target.online.is_none() {
+                    verify_fork(target)?;
+                }
                 // A radio that does not start is said, and does not undo a verified update.
                 if let Ok(health) = target.connect().and_then(|(mut session, _)| {
                     Snapshot::read(&mut session).map_err(|e| install::ssh_stop(&e))
@@ -631,27 +832,97 @@ impl Target {
         #[cfg(desktop_owner)]
         return connect_selected(&self.address, self.access.as_ref());
         #[cfg(not(desktop_owner))]
-        connect(&self.address)
+        connect_for(&self.address, self.unit, None)
     }
 }
 
 pub(crate) fn connect(address: &str) -> Result<(ssh::Session, install::SshSetup), Stop> {
+    #[cfg(desktop_owner)]
+    {
+        let host = install::host_at(address)?;
+        let setup = install::ssh_setup()?;
+        let session = setup
+            .connect_existing(&host)
+            .map_err(|e| install::ssh_stop(&e))?;
+        Ok((session, setup))
+    }
+    #[cfg(not(desktop_owner))]
+    connect_for(address, None, None)
+}
+
+/// [`connect`] to the Hub `unit` (when known), with `chosen` tried first. The setup returned
+/// names the key the Hub took, so reconnections (after a restart) go straight to it.
+#[cfg(not(desktop_owner))]
+pub(crate) fn connect_for(
+    address: &str,
+    unit: Option<UnitId>,
+    chosen: Option<&Path>,
+) -> Result<(ssh::Session, install::SshSetup), Stop> {
     let host = install::host_at(address)?;
-    let setup = install::ssh_setup()?;
-    let session = setup
-        .connect_existing(&host)
+    let mut setup = install::ssh_setup_for(unit, chosen)?;
+    let (session, key) = setup
+        .connect_any(&host)
         .map_err(|e| install::ssh_stop(&e))?;
+    if key != setup.key {
+        setup.others.retain(|k| *k != key);
+        setup
+            .others
+            .insert(0, std::mem::replace(&mut setup.key, key));
+    }
     Ok((session, setup))
 }
 
+// A matching version alone cannot establish the publisher or the updater's trust key.
+const BRIDGE_FILES: [&str; 5] = [
+    "bin/hub_daemon",
+    "bin/hub_rf",
+    "bin/hub_util",
+    "bin/hub_fetch",
+    "scripts/update.sh",
+];
+
+fn bridge_matches(report: &str) -> bool {
+    let Ok(pins) = serde_json::from_str::<serde_json::Value>(install::bundle_manifest()) else {
+        return false;
+    };
+    let mut rows = report.lines();
+    BRIDGE_FILES.iter().all(|&name| {
+        let Some(pin) = pins[name].as_str() else {
+            return false;
+        };
+        let path = format!(
+            "/data/harmony/{}",
+            name.strip_prefix("scripts/").unwrap_or(name)
+        );
+        rows.next()
+            .is_some_and(|line| line.split_whitespace().eq([pin, path.as_str()]))
+    }) && rows.next().is_none()
+}
+
+fn check_bridge(session: &mut dyn Remote) -> Result<bool, Stop> {
+    let report = session
+        .exec(
+            "sha256sum /data/harmony/bin/hub_daemon /data/harmony/bin/hub_rf \
+         /data/harmony/bin/hub_util /data/harmony/bin/hub_fetch /data/harmony/update.sh",
+            b"",
+            Duration::from_secs(30),
+        )
+        .map_err(|e| install::ssh_stop(&e))?;
+    Ok(report.success() && bridge_matches(&report.stdout_text()))
+}
+
 /// A version string alone cannot distinguish a fork from an upstream release.
-fn fork_files_match(report: &str) -> bool {
+fn fork_files_match(report: &str, online: Option<&Online>) -> bool {
     let Ok(pins) = serde_json::from_str::<serde_json::Value>(install::bundle_manifest()) else {
         return false;
     };
     let mut rows = report.lines();
     for name in ["hub_daemon", "hub_rf"] {
-        let Some(pin) = pins[format!("bin/{name}")].as_str() else {
+        let expected = match online {
+            Some(o) => o.release.digest(&format!("bin/mips/{name}")),
+            None => pins[format!("bin/{name}")].as_str(),
+        };
+        let Some(pin) = expected else {
             return false;
         };
         let Some(line) = rows.next() else {
@@ -669,6 +940,10 @@ fn fork_files_match(report: &str) -> bool {
 }
 
 pub(crate) fn verify_fork(target: &Target) -> Result<(), Stop> {
+    verified_session(target).map(drop)
+}
+
+pub(crate) fn verified_session(target: &Target) -> Result<ssh::Session, Stop> {
     let (mut session, _) = target.connect()?;
     if Some(recovery_unit(&mut session)?) != target.unit {
         return Err(install::identity_stop());
@@ -680,22 +955,25 @@ pub(crate) fn verify_fork(target: &Target) -> Result<(), Stop> {
             Duration::from_secs(30),
         )
         .map_err(|e| install::ssh_stop(&e))?;
-    if !report.success() || !fork_files_match(&report.stdout_text()) {
+    if !report.success() || !fork_files_match(&report.stdout_text(), target.online.as_ref()) {
         return Err(Stop::new("Couldn’t verify the avias8 release",
             "The Hub answered, but Setup couldn’t confirm both Hub and radio files. Your local backup is preserved."));
     }
-    Ok(())
+    Ok(session)
 }
 
 /// The Hub answers SSH and runs what the job needs: the 6.18 system (and Harmony-NG for the
 /// setup restore).
 fn reach(target: &Target) -> Result<Ran, Stop> {
-    let info = look(
+    let mut info = look(
         Backend::Usb,
         &target.address,
         #[cfg(desktop_owner)]
         target.access.clone(),
+        #[cfg(not(desktop_owner))]
+        None,
     )?;
+    info.online = target.online.clone();
     if info.unit.is_none() || info.unit != target.unit {
         return Err(install::identity_stop());
     }
@@ -788,6 +1066,20 @@ fn back_up_setup(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ra
             format!("{e}. Nothing on the Hub was changed."),
         )
     })?;
+    if let Some(online) = &target.online {
+        let saved = hng_core::hub::update_plugins::Saved::new(&done.rolling).map_err(|_| {
+            Stop::new(
+                "Could not verify the backup",
+                "Keep this folder and review the Hub again.",
+            )
+        })?;
+        online.backup.set(saved).map_err(|_| {
+            Stop::new(
+                "Review this Hub again",
+                "A backup already exists for this attempt.",
+            )
+        })?;
+    }
     Ok(Ran::done(format!("{} KB saved", done.bytes.div_ceil(1024))))
 }
 
@@ -795,6 +1087,9 @@ fn back_up_setup(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ra
 /// restart and the wait for the Hub.
 fn update_system(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ran, Stop> {
     let (mut session, setup) = target.connect()?;
+    if usb_address(&target.address) && Some(recovery_unit(&mut session)?) != target.unit {
+        return Err(install::identity_stop());
+    }
     let images = system::Files::in_folder(&setup.folder)
         .load()
         .map_err(|e| install::system_stop(&e))?;
@@ -895,6 +1190,276 @@ fn update_stop(error: &SystemError) -> Stop {
             ),
         ),
         other => install::system_stop(other),
+    }
+}
+
+fn accepts_check(bytes: &[u8], local: &str, expected: &str) -> bool {
+    let Ok(report) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return false;
+    };
+    report["ok"] == true
+        && report["update_available"] == true
+        && report["ota_installable"] == true
+        && report["channel"] == "stable"
+        && report["local_version"]
+            .as_str()
+            .map(|v| v.trim_start_matches('v'))
+            == Some(local.trim_start_matches('v'))
+        && report["remote_version"] == expected
+}
+
+fn usb_icons(target: &Target, folder: &Path) -> Result<hng_core::hub::update_icons::Reserve, Stop> {
+    Ok(hng_core::hub::update_icons::Reserve::new(
+        target.unit.ok_or_else(install::identity_stop)?,
+        &writable_backups(folder)?,
+    ))
+}
+
+struct UsbCache {
+    dir: String,
+    icons: Option<String>,
+}
+
+/// Keep the platform crossing inside the Hub's signed updater. Never copy
+/// time64 executables directly onto a running 32-bit-time system.
+fn update_online(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ran, Stop> {
+    let online = target.online.as_ref().ok_or_else(install::identity_stop)?;
+    let version = online.release.version();
+    let source = online.release.source();
+    if online.backup.get().is_none() {
+        return Err(Stop::new(
+            "A verified backup is required",
+            "Review this Hub again.",
+        ));
+    }
+    let local = if online.bridge {
+        progress(format!(
+            "installing the required {} update first",
+            install::preview_version()
+        ));
+        update_harmony(target, progress)?;
+        let mut bridge = target.clone();
+        bridge.online = None;
+        verify_fork(&bridge)?;
+        install::preview_version()
+    } else {
+        &online.from
+    };
+    let usb = usb_address(&target.address);
+    progress(if usb {
+        format!("sending signed {version} over USB")
+    } else {
+        format!("checking signed stable {version} from the Hub")
+    });
+    let (mut session, setup) = target.connect()?;
+    if Some(recovery_unit(&mut session)?) != target.unit {
+        return Err(install::identity_stop());
+    }
+    let cache = if usb {
+        progress("saving the Hub's icons on this computer".into());
+        let icons = usb_icons(target, &setup.folder)?
+            .save_for_usb(&mut session)
+            .map_err(|e| update_stop(&e))?;
+        let dir = send_usb(
+            &mut session,
+            online.pc.get().ok_or_else(install::identity_stop)?,
+            progress,
+        )?;
+        Some(UsbCache { dir, icons })
+    } else {
+        None
+    };
+    let result = apply_reviewed(
+        &mut session,
+        source,
+        local,
+        version,
+        cache.as_ref(),
+        progress,
+    );
+    if let Some(cache) = cache {
+        let _ = session.exec(&format!("rm -rf '{}'", cache.dir), b"", Duration::from_secs(8));
+    }
+    result
+}
+
+pub(crate) fn usb_address(address: &str) -> bool {
+    cfg!(desktop_owner) && address == "192.168.7.1"
+}
+
+fn cache_path(path: &str) -> bool {
+    path.strip_prefix("/tmp/setup-files.")
+        .is_some_and(|id| id.len() == 6 && id.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+
+fn send_usb(
+    session: &mut dyn Remote,
+    files: &hng_core::release::stable::HubFiles,
+    progress: &mut dyn FnMut(String),
+) -> Result<String, Stop> {
+    let need = files
+        .values()
+        .map(|v| v.len().div_ceil(1024))
+        .sum::<usize>()
+        + 1024;
+    let cmd = format!(
+        r#"free=$(df -k /tmp | awk 'END {{print $4}}')
+ram=$(awk '/^MemAvailable:/ {{print $2}}' /proc/meminfo)
+[ "$free" -ge {need} ] && [ "$ram" -ge {} ] && mktemp -d /tmp/setup-files.XXXXXX"#,
+        need + 4096
+    );
+    let result = session
+        .exec(&cmd, b"", Duration::from_secs(15))
+        .map_err(|e| install::ssh_stop(&e))?;
+    let dir = result.stdout_text().trim().to_owned();
+    if !result.success() || !cache_path(&dir) {
+        return Err(Stop::new(
+            "Not enough temporary memory on the Hub",
+            "Restart the Hub and try again. Setup kept your backup.",
+        ));
+    }
+    for (i, (name, data)) in files.iter().enumerate() {
+        progress(format!(
+            "verifying USB transfer {} of {}",
+            i + 1,
+            files.len()
+        ));
+        let hash = hng_core::remote::identity::sha256_hex(data);
+        let cmd = format!(
+            r#"cd '{dir}' && mkdir -p kernel6/pkg && cat > '{name}' && [ "$(sha256sum '{name}' | cut -d' ' -f1)" = "{hash}" ]"#
+        );
+        if !session
+            .exec(&cmd, data, Duration::from_secs(120))
+            .is_ok_and(|o| o.success())
+        {
+            let _ = session.exec(&format!("rm -rf '{dir}'"), b"", Duration::from_secs(8));
+            return Err(Stop::new(
+                "USB transfer interrupted",
+                "Reconnect the same Hub and try again. Setup kept your backup.",
+            ));
+        }
+    }
+    Ok(dir)
+}
+
+fn apply_reviewed(
+    session: &mut dyn Remote,
+    source: &str,
+    local: &str,
+    version: &str,
+    cache: Option<&UsbCache>,
+    progress: &mut dyn FnMut(String),
+) -> Result<Ran, Stop> {
+    let check = run_updater(session, source, false, cache).map_err(|e| install::ssh_stop(&e))?;
+    if !check.success() || !accepts_check(&check.stdout, local, version) {
+        if cache.is_some() {
+            return Err(Stop::new("The USB Hub did not confirm the update", format!("Expected {local} on the Stable channel and signed {version}. Your backup is preserved.")));
+        }
+        return Err(Stop::new(format!("The Hub could not confirm stable {version}"),
+            format!("Check the Hub's internet access and Stable channel. The expected starting version is {local}. Your backup is preserved.")));
+    }
+    progress(format!(
+        "installing signed {version} with temporary space for plugin programs"
+    ));
+    match run_updater(session, source, true, cache) {
+        Ok(out) if out.success() => Ok(Ran::done(format!(
+            "signed {version} sent, checking restart"
+        ))),
+        Ok(out) if out.status.is_some() => Err(apply_failure(&out.stdout_text())),
+        // A restart can close the connection before SSH sends an exit status.
+        Ok(_) | Err(ssh::SshError::Broken { .. } | ssh::SshError::Timeout { .. }) => {
+            Ok(Ran::done("connection closed, checking installed files"))
+        }
+        Err(e) => Err(install::ssh_stop(&e)),
+    }
+}
+
+// Older Hubs lack the low-space updater. Run Setup's copy from RAM for this
+// operation only. The Hub still checks the signed manifest and every image.
+const UPDATER: &[u8] = include_bytes!("../../../support/core/update.sh");
+
+fn run_updater(
+    session: &mut dyn Remote,
+    source: &str,
+    apply: bool,
+    cache: Option<&UsbCache>,
+) -> Result<ssh::Output, ssh::SshError> {
+    let hash = hng_core::remote::identity::sha256_hex(UPDATER);
+    let action = if apply { "apply" } else { "check" };
+    let transport = cache
+        .map(|cache| {
+            format!(
+                "HNG_SETUP_CACHE='{}' HNG_SETUP_SOURCE='{source}' HNG_SETUP_ICONS='{}' ",
+                cache.dir,
+                cache.icons.as_deref().unwrap_or_default()
+            )
+        })
+        .unwrap_or_default();
+    let cmd = format!(
+        r#"f=$(mktemp /tmp/setup-ota.XXXXXX) || exit 1
+trap 'rm -f "$f"' EXIT
+cat > "$f" && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "{hash}" ] || exit 1
+{transport}sh "$f" {action} '{source}' </dev/null"#
+    );
+    session.exec(
+        &cmd,
+        UPDATER,
+        Duration::from_secs(if apply { 1200 } else { 120 }),
+    )
+}
+
+fn apply_failure(output: &str) -> Stop {
+    // A late generic summary hides the first failed operation. Only show
+    // fixed text here since cp diagnostics can contain private paths.
+    if output.lines().any(|s| s.starts_with("[-] WebUI bundle could not be copied")) {
+        let why = if output.lines().any(|s| s.starts_with("[-] WebUI bundle could not be copied: no space")) {
+            "The Hub ran out of space while copying the web interface."
+        } else {
+            "The Hub could not copy all the web interface files."
+        };
+        return Stop::new(
+            "The Hub update is incomplete",
+            format!("{why} Some files changed, but the version stayed the same. Keep the Hub powered and keep this Setup folder with your backup."),
+        );
+    }
+    let reason = output
+        .lines()
+        .rev()
+        .find(|s| s.starts_with("[-] ") && !s.contains("ended with exit code"));
+    let detail = reason
+        .and_then(|s| s.strip_prefix("[-] "))
+        .unwrap_or("The Hub did not complete the update. Check its power and internet access.");
+    // Leave private paths, URLs and lists of removable plugins out of the dialog.
+    let detail = detail.split(" (largest").next().unwrap_or(detail);
+    let detail = if detail.contains("://") {
+        "The Hub could not retrieve the update."
+    } else {
+        detail
+    };
+    Stop::new(
+        "The Hub stopped the update",
+        format!(
+            "{} Keep the Hub powered. Your backup is preserved.",
+            detail.chars().take(280).collect::<String>()
+        ),
+    )
+}
+
+fn wait_verified(target: &Target, version: &str) -> Result<Ran, Stop> {
+    let start = Instant::now();
+    loop {
+        let result = install::check_at(&target.address, false).and_then(|ran| {
+            install::verify_version(
+                ran.installed.as_ref().and_then(|i| i.version.as_deref()),
+                version,
+            )?;
+            verify_fork(target)?;
+            Ok(ran)
+        });
+        if result.is_ok() || start.elapsed() >= Duration::from_secs(300) {
+            return result;
+        }
+        std::thread::sleep(Duration::from_secs(4));
     }
 }
 
@@ -1299,16 +1864,33 @@ mod tests {
     #[cfg(feature = "existing-hub")]
     fn management_build_rejects_unrelated_jobs_and_phases_before_any_io() {
         let mut target = Target {
+            online: None,
             unit: None,
             address: "example.invalid".to_owned(),
             job: Job::Update,
         };
-        for phase in [Phase::Restore, Phase::Rollback, Phase::StockRestore, Phase::ResetLogin] {
-            assert!(run(Backend::Simulated, phase, &target, &mut |_| panic!("unexpected work")).is_err());
+        for phase in [
+            Phase::Restore,
+            Phase::Rollback,
+            Phase::StockRestore,
+            Phase::ResetLogin,
+        ] {
+            assert!(run(Backend::Simulated, phase, &target, &mut |_| panic!(
+                "unexpected work"
+            ))
+            .is_err());
         }
-        target.job = Job::RestoreSetup { backup: PathBuf::new(), network: false };
-        assert!(run(Backend::Simulated, Phase::Reach, &target, &mut |_| panic!("unexpected work")).is_err());
-        assert!(crate::handset::run(Path::new(""), "check", "").is_err());
+        target.job = Job::RestoreSetup {
+            backup: PathBuf::new(),
+            network: false,
+        };
+        assert!(
+            run(Backend::Simulated, Phase::Reach, &target, &mut |_| panic!(
+                "unexpected work"
+            ))
+            .is_err()
+        );
+        assert!(crate::handset::run(Path::new(""), "check", "", None).is_err());
     }
 
     #[test]
@@ -1316,6 +1898,96 @@ mod tests {
         assert!(compatible_markers("v4\n\nv4\n"));
         for markers in ["", "v4", "v4-time64 v4", "v4 v4-time64", "v4 v4 v4"] {
             assert!(!compatible_markers(markers));
+        }
+    }
+
+    #[test]
+    fn stable_upgrade_respects_platform_and_downgrade_guards() {
+        assert_eq!(upgrade_route("v4", "4.0.2", "4.1.2", false), Some(true));
+        assert_eq!(upgrade_route("v4", "4.0.5", "4.1.2", false), Some(true));
+        assert_eq!(
+            upgrade_route("v4-time64", "4.0.9", "4.1.2", false),
+            Some(false)
+        );
+        assert_eq!(upgrade_route("v4", "4.0.5", "4.1.2", true), Some(false));
+        assert_eq!(upgrade_route("v4", "4.0.6", "4.1.2", false), Some(false));
+        assert!(cache_path("/tmp/setup-files.aB3Def"));
+        assert!(!cache_path("/tmp/setup-files.abc/.."));
+        assert!(!cache_path("/tmp/setup-files.abc'de"));
+        assert_eq!(upgrade_route("v4", "4.0.2", "4.1.2", true), Some(true));
+        for (platform, current) in [
+            ("v4", "4.0.9"),
+            ("unknown", "4.0.5"),
+            ("v4", "3.9.9"),
+            ("v4-time64", "4.1.2"),
+            ("v4-time64", "4.1.3"),
+        ] {
+            assert_eq!(upgrade_route(platform, current, "4.1.2", false), None);
+        }
+    }
+
+    #[test]
+    fn hub_must_confirm_the_reviewed_stable_release() {
+        let mut report = serde_json::json!({
+            "channel": "stable", "ok": true, "ota_installable": true,
+            "update_available": true, "local_version": "4.0.5", "remote_version": "4.1.2"
+        });
+        let accepts =
+            |r: &serde_json::Value| accepts_check(r.to_string().as_bytes(), "4.0.5", "4.1.2");
+        assert!(accepts(&report));
+        for (key, value) in [
+            ("channel", "beta"),
+            ("local_version", "4.0.2"),
+            ("remote_version", "4.0.9"),
+        ] {
+            let mut wrong = report.clone();
+            wrong[key] = value.into();
+            assert!(!accepts(&wrong));
+        }
+        report["ota_installable"] = false.into();
+        assert!(!accepts(&report));
+    }
+
+    #[test]
+    fn signed_updates_use_the_low_space_updater_and_report_the_actual_shortfall() {
+        let script = std::str::from_utf8(UPDATER).unwrap();
+        assert!(script.contains("plugins_to_ram $((_rc_need - _rc_free))"));
+        assert!(script.contains("plugins_back"));
+        assert!(!script.contains('\r'));
+        let stop = apply_failure("[-] The update needs about 1944 KB on flash and 1288 KB are free. Nothing was changed: free at least 656 KB on flash (largest you can remove: private)\n[-] The software update ended with exit code 1.");
+        assert!(stop.detail.contains("656 KB"));
+        assert!(!stop.detail.contains("private"));
+    }
+
+    #[test]
+    fn web_copy_error_survives_the_generic_update_summary() {
+        for (cause, full) in [(" to /cache/www (flash full?).", false), (": no space left.", true)] {
+            let stop = apply_failure(&format!(
+                "[-] WebUI bundle could not be copied{cause}\n[-] Software update incomplete: the binaries were installed but not all files.\n[-] The software update ended with exit code 1."
+            ));
+            assert!(stop.detail.contains("web interface"));
+            assert_eq!(stop.detail.contains("ran out of space"), full);
+            assert!(!stop.detail.contains("/cache"));
+        }
+    }
+
+    #[test]
+    fn skipping_the_bridge_requires_the_pinned_updater_and_binaries() {
+        let pins: serde_json::Value = serde_json::from_str(install::bundle_manifest()).unwrap();
+        let report = BRIDGE_FILES
+            .map(|name| {
+                format!(
+                    "{}  /data/harmony/{}",
+                    pins[name].as_str().unwrap(),
+                    name.trim_start_matches("scripts/")
+                )
+            })
+            .join("\n");
+        assert!(bridge_matches(&report));
+        for name in BRIDGE_FILES {
+            assert!(!bridge_matches(
+                &report.replace(pins[name].as_str().unwrap(), "wrong")
+            ));
         }
     }
 
@@ -1329,10 +2001,13 @@ mod tests {
             )
         });
         let report = lines.join("\n");
-        assert!(fork_files_match(&report));
-        assert!(!fork_files_match(&lines[0]));
-        assert!(!fork_files_match(&report.replace("hub_rf", "hub_daemon")));
-        assert!(!fork_files_match(&format!("x{report}")));
+        assert!(fork_files_match(&report, None));
+        assert!(!fork_files_match(&lines[0], None));
+        assert!(!fork_files_match(
+            &report.replace("hub_rf", "hub_daemon"),
+            None
+        ));
+        assert!(!fork_files_match(&format!("x{report}"), None));
     }
 
     #[cfg(desktop_owner)]
@@ -1344,6 +2019,9 @@ mod tests {
     #[test]
     fn upgrade_requires_compatible_platform_identity_and_version() {
         let mut hub = HubInfo {
+            bridge_ready: false,
+            stable_version: None,
+            online: None,
             #[cfg(desktop_owner)]
             access: None,
             unit: None,
@@ -1364,7 +2042,7 @@ mod tests {
         assert!(hub
             .upgrade_issue(Backend::Simulated, release)
             .unwrap()
-            .contains("downgrade"));
+            .contains("newer"));
         for bad in ["4.99.0", "3.1.0", "unknown", "4.0"] {
             hub.version = Some(bad.into());
             assert!(hub.upgrade_issue(Backend::Simulated, release).is_some());
@@ -1374,6 +2052,72 @@ mod tests {
         for other in ["v4-time64", ""] {
             hub.platform = other.into();
             assert!(hub.upgrade_issue(Backend::Simulated, release).is_some());
+        }
+        // A Hub already on the 6.18 system with a newer release (Stephen's 4.1.2 against
+        // Setup's 4.0.5): told it is newer, not that the platform is unconfirmed.
+        hub.platform = "v4-time64".into();
+        hub.version = Some(newer_preview_version().expect("numeric release"));
+        assert_eq!(
+            hub.upgrade_issue(Backend::Simulated, release),
+            Some(NEWER_THAN_BUNDLE)
+        );
+        hub.platform = "unknown".into();
+        assert_eq!(
+            hub.upgrade_issue(Backend::Simulated, release),
+            Some(NEWER_THAN_BUNDLE)
+        );
+        hub.version = Some(install::preview_version().into());
+        hub.platform = "v4-time64".into();
+        assert!(hub
+            .upgrade_issue(Backend::Simulated, release)
+            .unwrap()
+            .contains("6.18"));
+    }
+
+    #[test]
+    fn current_version_requires_a_confirmed_release_and_a_matching_hub() {
+        let mut hub = HubInfo {
+            bridge_ready: false,
+            stable_version: None,
+            online: None,
+            #[cfg(desktop_owner)]
+            access: None,
+            unit: UnitId::from_serial("20200101000000-123456"),
+            address: "192.168.7.1".into(),
+            tag: String::new(),
+            mode: Mode::Current,
+            platform: "v4-time64".into(),
+            kernel: String::new(),
+            version: Some("4.1.2".into()),
+            health: None,
+            no_room: None,
+        };
+        assert!(!hub.matches_stable());
+        hub.stable_version = Some("4.1.2".into());
+        assert!(hub.matches_stable());
+        // A successful version check never enables writing the older bundle.
+        assert!(hub
+            .upgrade_issue(Backend::Usb, Some(install::preview_version()))
+            .is_some());
+        for version in ["4.1.2-rc1", "4.1.2+custom", "4.0.9", "4.1.3"] {
+            hub.version = Some(version.into());
+            assert!(!hub.matches_stable());
+        }
+        hub.version = Some("v4.1.2".into());
+        assert!(hub.matches_stable());
+        hub.platform = "v4".into();
+        assert!(!hub.matches_stable());
+        hub.platform = "v4-time64".into();
+        hub.unit = None;
+        assert!(!hub.matches_stable());
+    }
+
+    #[test]
+    fn platform_markers_name_the_system() {
+        assert_eq!(platform_of("v4\n\nv4\n"), "v4");
+        assert_eq!(platform_of("v4-time64\n\nv4-time64\n"), "v4-time64");
+        for markers in ["", "v4-time64", "v4-time64 v4", "v4 v4-time64"] {
+            assert_eq!(platform_of(markers), "unknown");
         }
     }
 
@@ -1463,11 +2207,12 @@ mod tests {
     fn live_bluetooth_restore() {
         let address = std::env::var("HNG_TEST_BT_HUB").unwrap();
         let backup = std::env::var_os("HNG_TEST_BT_BACKUP").unwrap().into();
-        let info = look(Backend::Usb, &address).unwrap_or_else(|e| panic!("{e:?}"));
+        let info = look(Backend::Usb, &address, None).unwrap_or_else(|e| panic!("{e:?}"));
         println!("before: {}", info.health.as_ref().unwrap().text("test"));
         println!("offered: {}", info.bluetooth_files_missing());
         println!("found: {}", bluetooth_backups(Backend::Usb, &info).len());
         let target = Target {
+            online: None,
             unit: info.unit,
             address,
             job: Job::Bluetooth { backup },
@@ -1478,7 +2223,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e:?}"));
             println!("{}: {} ({:?})", phase.title(), ran.summary, start.elapsed());
         }
-        let after = look(Backend::Usb, &target.address).unwrap_or_else(|e| panic!("{e:?}"));
+        let after = look(Backend::Usb, &target.address, None).unwrap_or_else(|e| panic!("{e:?}"));
         assert!(!after.bluetooth_files_missing());
         println!("after: {}", after.health.unwrap().text("test"));
     }
@@ -1492,10 +2237,14 @@ mod walkthroughs {
     #[ignore = "runs real-time simulated progress delays"]
     fn simulated_fresh_install() {
         let target = install::Target {
+            medium: install::Medium::Usb,
+            lan_model: None,
             unit: None,
             address: "192.0.2.1".into(),
             old_setup: install::OldSetup::StartFresh,
             resume: false,
+            switched_618: false,
+            relocated_hosts: None,
         };
         for phase in install::PHASES {
             let result =
@@ -1509,10 +2258,14 @@ mod walkthroughs {
     #[ignore = "runs real-time simulated progress delays"]
     fn simulated_fresh_install_imports_after_backup() {
         let target = install::Target {
+            medium: install::Medium::Usb,
+            lan_model: None,
             unit: None,
             address: "192.0.2.1".into(),
             old_setup: install::OldSetup::Keep,
             resume: false,
+            switched_618: false,
+            relocated_hosts: None,
         };
         let mut backed_up = false;
         for phase in install::PHASES {
@@ -1531,6 +2284,7 @@ mod walkthroughs {
     #[ignore = "runs real-time simulated progress delays"]
     fn simulated_existing_hub_upgrade() {
         let target = Target {
+            online: None,
             #[cfg(desktop_owner)]
             access: None,
             unit: None,

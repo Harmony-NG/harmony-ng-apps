@@ -6,11 +6,11 @@ For **Setup and Companion 0.60.0**, use the [Android test build and build instru
 
 A read-only Companion experiment for [discussion 314](https://github.com/iranl/harmony-ng/discussions/314). A Rust cdylib renders the panel in GPUI through Android's NativeActivity and wgpu. No WebView, Java UI or Unity runtime is involved. The APK has a separate application ID and uses the local Android debug signing key.
 
-## Try the public APK
+## Try the sample app
 
-[ARM64](https://github.com/avias8/harmony-ng/releases/download/harmony-ng-0.60.0-preview.2/Harmony-NG-Companion-0.60.0-Android-GPUI-demo-arm64-v8a.apk) · [x86_64](https://github.com/avias8/harmony-ng/releases/download/harmony-ng-0.60.0-preview.2/Harmony-NG-Companion-0.60.0-Android-GPUI-demo-x86_64.apk) · [Android SHA-256](https://github.com/avias8/harmony-ng/releases/download/harmony-ng-0.60.0-preview.2/Android-GPUI-SHA256SUMS.txt)
+There is no official download yet. Build the APK from this checkout.
 
-Choose **Demo room** and tap **Movie night**. The public APKs have no Hub addresses and use sample data. The network capture below is from a local build with explicitly configured targets. Both variants share the app ID. Install only one at a time.
+Choose **Demo room** and tap **Movie night**. The sample APKs have no Hub addresses and use sample data. The network capture below is from a local build with explicitly configured targets. Both variants share the app ID. Install only one at a time.
 
 ![Android emulator running the ARM64 public demo](evidence/public-arm-detail.png)
 

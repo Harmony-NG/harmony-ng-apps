@@ -56,6 +56,26 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual((remote_folder / "bin/remote_ui").read_bytes(), b"remote-ui")
             self.assertFalse((folder / "remote.zip").exists())
 
+    def test_remote_bundle_python_tools_are_left_out(self):
+        def bundle(*extra):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                for name in ("bin/remote_ui", *extra):
+                    z.writestr(name, b"x")
+            return buf.getvalue()
+
+        pins = {"bin/remote_ui": sha256(b"x").hexdigest()}
+        for data, good in ((bundle("tools/install_remote_kernel6.py"), True), (bundle("tools/other.sh"), False)):
+            with (tempfile.TemporaryDirectory() as tmp, patch.object(runtime, "remote_pins", return_value=pins),
+                  patch.object(runtime, "REMOTE_SHA", sha256(data).hexdigest())):
+                folder = Path(tmp) / "remote"
+                if good:
+                    runtime.unpack_remote(data, folder)
+                    self.assertEqual([p.name for p in folder.rglob("*") if p.is_file()], ["remote_ui"])
+                else:
+                    with self.assertRaises(ValueError):
+                        runtime.unpack_remote(data, folder)
+
     def test_inventory_keeps_deployed_binaries_no_python_tools(self):
         pins = runtime.pins()
         self.assertIn("bin/hub_rf", pins)
@@ -88,6 +108,25 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "verified Windows runtime"):
                 release.setup.package(None, b"", owner_setup=True)
 
+    def test_desktop_guides_describe_automatic_hub_routing(self):
+        for target, program in (("windows-x64", "Harmony-NG Setup.exe"),
+                                ("macos-arm64", "Harmony-NG Setup.app"),
+                                ("macos-x86_64", "Harmony-NG Setup.app"),
+                                ("linux-x86_64", "harmony-ng-setup"),
+                                ("linux-aarch64", "harmony-ng-setup")):
+            with self.subTest(target=target):
+                guide = release.setup.owner_guide(mac=target.startswith("macos"), target=target)
+                self.assertIn("Setup looks for USB and LAN Hubs", guide)
+                self.assertIn("Choose Install Harmony-NG", guide)
+                self.assertIn("Other connections, then Pro 2400", guide)
+                self.assertIn(f"beside {program}.", guide)
+                self.assertIn("Home Assistant", guide)
+                self.assertNotIn("Choose Set up Hub", guide)
+                if target.startswith("linux"):
+                    self.assertIn("Check USB connection", guide)
+                    self.assertIn("70-harmony-ng.rules", guide)
+                    self.assertNotIn(".exe", guide)
+
     def test_owner_checkpoints_have_matching_actions_and_platform_guidance(self):
         for mac, show, absent in ((False, "Show in File Explorer", "Show in Finder"),
                                   (True, "Show in Finder", "Show in File Explorer")):
@@ -118,6 +157,10 @@ class ReleaseTests(unittest.TestCase):
             desktop = tree / "app/desktop"
             folder = tree / "out"
             (tree / "LICENSE").write_bytes(b"fixture")
+
+            info = Path("macos/Info.plist")
+            (desktop / info).parent.mkdir(parents=True)
+            (desktop / info).write_bytes((setup.DESKTOP / info).read_bytes())
 
             def copy_app(root, mac):
                 self.assertTrue(mac)
@@ -198,6 +241,17 @@ class ReleaseTests(unittest.TestCase):
                 checksum.write_bytes(b"invalid")
                 with self.assertRaisesRegex(ValueError, "Checksum"):
                     release.check(folder)
+
+
+    def test_unified_guide_covers_factory_install_updates_and_matter(self):
+        for target in ("windows-x64", "macos-arm64", "macos-x86_64", "linux-x86_64", "linux-aarch64"):
+            with self.subTest(target=target):
+                guide = release.setup.unified_guide(mac=target.startswith("macos"), target=target)
+                self.assertIn("Factory Logitech Hub", guide)
+                self.assertIn("Previously rooted Logitech Hub", guide)
+                self.assertIn("Apple Home, Google Home, Home Assistant", guide)
+                self.assertIn("Touchscreen remote", guide)
+                self.assertNotIn("untouched factory Hub cannot be converted", guide)
 
 
 if __name__ == "__main__":

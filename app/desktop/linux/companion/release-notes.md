@@ -6,7 +6,7 @@ If you installed the [combined Linux preview](https://github.com/$repo/releases/
 
 ## Download one file
 
-Choose your processor on the [Companion download page](https://www.avivarma.ca/harmony-ng/companion/) or use the links below.
+Choose your processor on the Companion download page or use the links below.
 
 | Linux desktop | Intel or AMD · x86-64 | 64-bit Arm · ARM64 |
 | --- | --- | --- |

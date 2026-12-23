@@ -1,8 +1,9 @@
 # Native apps
 
-Imported from [avias8/harmony-ng at e6676485](https://github.com/avias8/harmony-ng/commit/e6676485948fa13d0c79312429eb21b8df7e4fdc),
-the source of the [0.61.0 preview](https://github.com/avias8/harmony-ng/releases/tag/harmony-ng-0.61.0-preview.1).
-The earlier history is in that repository.
+Copied from commit `a7e9769d` of avias8/harmony-ng (23 December 2026), with the Watch and Vision Pro
+fixes from its commit `709a5c9f`. The earlier history is in that repository.
+
+These are not official releases yet, and there are no official downloads.
 
 | App | Folder |
 | --- | --- |
@@ -15,10 +16,13 @@ The earlier history is in that repository.
 ## The core
 
 The Rust apps use `hng-core`, `hng-plugins`, `hng-remotes` and `hng-hub-account` from the same fork
-commit, pinned in every `Cargo.toml`. No firmware step is implemented here.
+commit, `a7e9769d`, pinned in every `Cargo.toml`. No firmware step is implemented here.
 [support/core/source.json](../support/core/source.json) lists the few files copied from the core and
 their Git blob IDs. To move the pin, change every manifest and lockfile together, copy those files
 again and run the checks.
+
+Some guides, workflows and download pages that the app READMEs name are not in this repository yet.
+They are named without a link.
 
 ## Still to do
 
@@ -28,6 +32,9 @@ again and run the checks.
   have to come from the official repositories.
 - **Pictures:** the Harmony pictures are [stand-ins](../app/gpui-ios/README.md#product-images) until
   licensed ones are available.
+- **Windows driver:** the core's USB network driver for the touchscreen remotes is not included, because
+  its license is not confirmed. **Install RNDIS driver** in Setup then points to Device Manager. A
+  build with `rndis.inf` and `RNDIS.cat` in `support/core/rndis` includes it.
 - **Automation:** there are no build or release workflows here yet.
 
 ## Checks
@@ -43,5 +50,11 @@ cargo test --locked --manifest-path app/desktop/Cargo.toml --features companion 
 cargo test --locked --manifest-path app/gpui-android/Cargo.toml
 cargo test --locked --manifest-path app/gpui-android/Cargo.toml -p hng-handset
 ```
+
+Two known problems:
+
+- On a Mac, `app/gpui-android/tests/companion.rs` does not compile yet.
+- `pins_match_the_desktop_release` in `hng-handset` fails. The desktop Setup now has touchscreen
+  firmware 4.1.2, and the Android app still expects 4.0.2 until its files are reviewed.
 
 On an Apple silicon Mac, `scripts/check-mac.sh` also builds and tests the Apple apps without signing.

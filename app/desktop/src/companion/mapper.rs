@@ -403,7 +403,7 @@ impl Draft {
                     .filter(|x| x.name.eq_ignore_ascii_case(&c.name))
                     .count()
                     == 1
-                && d.raw["controlPort"] != 32
+                && d.raw["transport"] != 32
                 && !d.raw["type"]
                     .as_str()
                     .unwrap_or("")
@@ -496,6 +496,45 @@ impl Draft {
             self.reconcile(d, None)?
         }
         Ok(())
+    }
+    /// Auto-fills unassigned buttons in the current scope using the input plugin's
+    /// declared `default_bindings` against `device_id`'s commands. Existing bindings
+    /// are never overwritten.
+    pub fn apply_input_defaults(&mut self, hub: &Hub, device_id: &str) -> Result<usize> {
+        let Some(profile) = self.source.profile.clone() else {
+            return Ok(0);
+        };
+        if profile.default_bindings.is_empty() || matches!(self.scope, Scope::Device(_)) {
+            return Ok(0);
+        }
+        let d = hub.device(device_id).ok_or(CHANGED)?;
+        let names: Vec<&str> = d.commands.iter().map(|c| c.name.as_str()).collect();
+        let prev_selected = self.selected.clone();
+        let mut next = self.clone();
+        let mut applied = 0usize;
+        for btn in profile.default_bindings.keys() {
+            if !next.allows(btn) || next.binding(btn).is_object() {
+                continue;
+            }
+            let Some(cmd_name) = profile.default_command_for(btn, &names) else {
+                continue;
+            };
+            let Some(cmd) = d.commands.iter().find(|c| c.name == cmd_name).cloned() else {
+                continue;
+            };
+            if !next.can_map(d, &cmd) {
+                continue;
+            }
+            next.selected = btn.clone();
+            next.apply(hub, Action::Bind(cmd))?;
+            applied += 1;
+        }
+        next.selected = prev_selected;
+        if applied > 0 && next.map.to_string().len() >= 256 * 1024 {
+            return Err(FULL);
+        }
+        *self = next;
+        Ok(applied)
     }
     // The Hub also routes same-name physical keys and two aliases without overrides.
     pub fn hard_key(&self, d: &Device, c: &Command) -> Option<&'static str> {

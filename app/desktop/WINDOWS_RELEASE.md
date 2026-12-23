@@ -1,6 +1,6 @@
 # Windows Setup previews
 
-[Windows Setup preview](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/.github/workflows/windows-setup.yml) builds the unsigned Windows x64 download for the avias8 fork.
+Windows Setup preview builds the unsigned Windows x64 download for the avias8 fork.
 
 **Logitech firmware requires existing owner access.** Setup can detect an untouched Hub by USB but cannot give the PC access. The Hub must already accept its Harmony owner key over SSH. This preview does not create keys or enable SSH. Avoid changing a Hub if you depend on a touchscreen still running Logitech software.
 
@@ -11,7 +11,7 @@
 | Touchscreen already on Harmony-NG | **Update a remote** with the remote’s owner key, USB networking and OpenSSH Client. Hub installation never updates a remote. |
 | Companion or Smart Control | Pair and test buttons directly in **Remotes**. No touchscreen update is required. |
 
-See the [Setup backup checkpoint](README.md#save-a-logitech-settings-copy-in-setup-050) or use the [standalone script](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/tools/STOCK_BACKUP_NATIVE.md). These steps apply to the updated Windows Setup 0.60.0 download in Preview 2. Older downloads may stop at the metadata check.
+See the [Setup backup checkpoint](README.md#save-a-logitech-settings-copy-in-setup-050) or use the standalone script. These steps apply to the updated Windows Setup 0.60.0 download in Preview 2. Older downloads may stop at the metadata check.
 
 ### Back up a stock Hub
 

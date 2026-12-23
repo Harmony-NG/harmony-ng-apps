@@ -70,7 +70,8 @@ public actor HubClient {
         self.session = session
     }
 
-    func request(_ route: String, _ body: [String: Any]? = nil, method: String? = nil) async throws -> Object {
+    func request(_ route: String, _ body: [String: Any]? = nil, method: String? = nil,
+                 refused: ((Int, String?) -> HubError?)? = nil) async throws -> Object {
         let stamp = generation
         let signingIn = route == "auth/token"
         guard !rejected || signingIn else { throw HubError.unauthorized }
@@ -105,7 +106,10 @@ public actor HubClient {
             }
             throw HubError.unauthorized
         }
-        guard (200...299).contains(http.statusCode) else { throw HubError.http(http.statusCode) }
+        guard (200...299).contains(http.statusCode) else {
+            let reason = (try? JSONSerialization.jsonObject(with: data) as? Object)?["error"] as? String
+            throw refused?(http.statusCode, reason) ?? .http(http.statusCode)
+        }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? Object else { throw HubError.invalidResponse }
         if json["ok"] as? Bool == false || json["success"] as? Bool == false { throw HubError.rejected(json["error"] as? String ?? "Hub rejected the request.") }
         return json
@@ -217,7 +221,9 @@ public actor HubClient {
             guard generation == stamp else { throw CancellationError() }
             if legacyID == identity { ram = legacyRAM ?? "RAM unknown" }
         }
-        return HubStatus(identity: identity, firmware: json["version"] as? String ?? "Unknown", ramLabel: ram, policy: policy, name: name, isAdmin: admin)
+        let irOutputs = (json["ir_outputs"] as? Int).map { $0 >= 7 ? 7 : 3 } ?? 3
+        return HubStatus(identity: identity, firmware: json["version"] as? String ?? "Unknown", ramLabel: ram, policy: policy, name: name, isAdmin: admin, irOutputs: irOutputs,
+                         capabilities: Set((json["capabilities"] as? [Any] ?? []).compactMap { $0 as? String }))
     }
     public func activities() async throws -> [Activity] {
         guard let list = try await request("activities")["activities"] as? [Object] else { throw HubError.invalidResponse }
@@ -362,6 +368,33 @@ extension HubClient {
         body["plugin"] = entry.plugin
         _ = try await request("ir-send", body)
     }
+
+    public func pulseInfrared(portMask: Int) async throws {
+        guard (1...0x7f).contains(portMask) else { throw HubError.invalidAddress }
+        _ = try await request("ir-raw", [
+            "frequency": 38000,
+            "timings": [9000, -4500, 9000, -4500, 9000, -4500],
+            "port": portMask,
+            "repeats": 4
+        ])
+    }
+
+    public func mapperRequest(_ route:String, slot:Int, payload:Data?) async throws -> Data {
+        guard (0...6).contains(slot) else { throw HubError.invalidAddress }
+        let read = slot == 0 ? "remote-mapping" : "rf-mapping?slot=\(slot)"
+        let write = slot == 0 ? "remote-mapping-save" : "rf-mapping-save?slot=\(slot)"
+        if let payload {
+            guard route == write, let body = try JSONSerialization.jsonObject(with:payload) as? Object
+            else { throw HubError.invalidAddress }
+            return try JSONSerialization.data(withJSONObject:await request(write,body))
+        }
+        guard ["status","inventory","activities","bt-status","rf/status","plugins",read].contains(route)
+        else { throw HubError.invalidAddress }
+        do { return try JSONSerialization.data(withJSONObject:await request(route)) }
+        catch HubError.http(404) where route == "plugins" {
+            return Data(#"{"plugins":[],"unsupported":true}"#.utf8)
+        }
+    }
 }
 
 extension HubClient {
@@ -431,23 +464,6 @@ extension HubClient {
     public func writeEquipmentPlugin(_ path: String, unit: String, payload: Data) async throws -> Data {
         try await checkEquipmentAdmin(unit: unit, stamp: generation)
         return try await equipmentPlugins(path, payload: payload)
-    }
-
-    public func mapperRequest(_ route:String, slot:Int, payload:Data?) async throws -> Data {
-        guard (0...6).contains(slot) else { throw HubError.invalidAddress }
-        let read = slot == 0 ? "remote-mapping" : "rf-mapping?slot=\(slot)"
-        let write = slot == 0 ? "remote-mapping-save" : "rf-mapping-save?slot=\(slot)"
-        if let payload {
-            guard route == write, let body = try JSONSerialization.jsonObject(with:payload) as? Object
-            else { throw HubError.invalidAddress }
-            return try JSONSerialization.data(withJSONObject:await request(write,body))
-        }
-        guard ["status","inventory","activities","bt-status","rf/status","plugins",read].contains(route)
-        else { throw HubError.invalidAddress }
-        do { return try JSONSerialization.data(withJSONObject:await request(route)) }
-        catch HubError.http(404) where route == "plugins" {
-            return Data(#"{"plugins":[],"unsupported":true}"#.utf8)
-        }
     }
 
     /// Keep catalog requests on the already authenticated Hub session.

@@ -8,6 +8,9 @@ use std::path::Path;
 use std::path::PathBuf;
 
 #[cfg(desktop_owner)]
+pub(super) mod usb;
+
+#[cfg(desktop_owner)]
 pub(super) fn supported(hub: &HubStatus) -> bool {
     hub.standard_stock_hub()
         && matches!(&hub.system,
@@ -28,6 +31,7 @@ pub(super) fn issue(hub: &HubStatus) -> Option<&'static str> {
 #[cfg(desktop_owner)]
 #[derive(Default)]
 pub(super) struct Choices {
+    expanded: bool,
     // Invalidate an outstanding file dialog on reconnect, even at the same address.
     pub(super) generation: Arc<()>,
     access: Access,
@@ -46,6 +50,15 @@ impl Choices {
             hosts: hub_ssh::known_hosts_file().filter(|p| p.is_file()),
             ..Self::default()
         }
+    }
+    pub fn management() -> Self {
+        let mut choices = Self::defaults();
+        if choices.key.is_none() {
+            choices.key = owner_key::ssh_dir()
+                .ok()
+                .and_then(|dir| usb::standard_key(&dir));
+        }
+        choices
     }
     fn problem(&self) -> Option<&'static str> {
         inspect(self.key.as_deref(), self.hosts.as_deref()).err()
@@ -155,6 +168,7 @@ pub(super) fn files(key: Option<&Path>, hosts: Option<&Path>) -> Result<Files, i
 #[cfg(desktop_owner)]
 impl Setup {
     pub(super) fn reset_owner(&mut self, cx: &mut Context<Self>) {
+        self.maintain.usb_approval = None;
         self.old_setup = None;
         self.wifi.attempt = Attempt::None;
         self.wifi.changing = false;
@@ -169,17 +183,27 @@ impl Setup {
         {
             self.owner = if self.backend == Backend::Usb
                 && (matches!(self.flow, Some(Flow::Update | Flow::Recover))
-                    || (self.flow == Some(Flow::Install) && self.found().is_some_and(supported)))
+                    || (self.flow == Some(Flow::Install)
+                        && (self.lan_install.is_some() || self.found().is_some_and(supported))))
             {
-                Choices::defaults()
+                if matches!(self.flow, Some(Flow::Update | Flow::Recover)) {
+                    Choices::management()
+                } else {
+                    Choices::defaults()
+                }
             } else {
                 Choices::default()
             };
-            self.missing_stock_key = self.backend == Backend::Usb && self.owner.problem().is_some();
+            let usb_factory_install = cfg!(factory_install)
+                && self.flow == Some(Flow::Install)
+                && self.lan_install.is_none();
+            self.missing_stock_key =
+                self.backend == Backend::Usb && !usb_factory_install && self.owner.problem().is_some();
         }
     }
 
     pub(super) fn invalidate_check(&mut self) {
+        self.maintain.usb_approval = None;
         self.owner.access = Access::Unchecked;
         self.owner.generation = Arc::new(());
     }
@@ -233,12 +257,21 @@ impl Setup {
                     return;
                 }
                 view.invalidate_check();
+                if matches!(flow, Some(Flow::Update | Flow::Recover)) {
+                    view.maintain.problem = None;
+                }
+                if view.lan_install.is_some() {
+                    view.lan_stock = None;
+                }
                 if key {
                     view.owner.key = Some(path.clone())
                 } else {
                     view.owner.hosts = Some(path.clone())
                 }
-                view.missing_stock_key = view.owner.problem().is_some();
+                let usb_factory_install = cfg!(factory_install)
+                    && view.flow == Some(Flow::Install)
+                    && view.lan_install.is_none();
+                view.missing_stock_key = !usb_factory_install && view.owner.problem().is_some();
                 cx.notify();
             });
         })
@@ -248,19 +281,147 @@ impl Setup {
     #[cfg(not(target_os = "android"))]
     pub(super) fn owner_controls(&self, cx: &mut Context<Self>) -> AnyElement {
         let demo = self.backend == Backend::Simulated;
-        if self.flow == Some(Flow::Install) {
+        if self.flow == Some(Flow::Install) && self.lan_install.is_none() {
             let Some(hub) = self
                 .found()
                 .filter(|h| matches!(h.system, System::Stock { .. }))
             else {
                 return div().into_any_element();
             };
+            #[cfg(factory_install)]
+            if self.stock_fw_update_info().is_some() {
+                return div().into_any_element();
+            }
             if let Some(reason) = issue(hub).filter(|_| !demo) {
                 return notice_card(theme::warning(), "Installation unavailable", reason)
                     .into_any_element();
             }
+            #[cfg(factory_install)]
+            if !demo && !self.owner.expanded {
+                return div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(secondary_button(
+                        "show-owner-files",
+                        "Already set up before? Owner access options",
+                        cx,
+                        |view, _, cx| {
+                            view.owner.expanded = true;
+                            cx.notify();
+                        },
+                    ))
+                    .into_any_element();
+            }
         }
         let mut rows = div().flex().flex_col().gap_2();
+        #[cfg(factory_install)]
+        if !demo
+            && self.flow == Some(Flow::Install)
+            && self.lan_install.is_none()
+            && self.owner.expanded
+        {
+            rows = rows.child(secondary_button(
+                "hide-owner-files",
+                "Hide owner access options",
+                cx,
+                |view, _, cx| {
+                    view.owner.expanded = false;
+                    cx.notify();
+                },
+            ));
+        }
+        if !demo && matches!(self.flow, Some(Flow::Update | Flow::Recover)) {
+            let usb = maintain::usb_address(self.maintain.address.read(cx).text().trim());
+            let ready = self.owner.key.is_some() && (usb || !self.missing_stock_key);
+            if ready && !self.owner.expanded {
+                let note = if usb && self.maintain.usb_approval.is_some() {
+                    "Remembered USB Hub. Setup will recheck its identity."
+                } else {
+                    "Setup found an owner key on this computer."
+                };
+                return rows
+                    .child(field_label(note))
+                    .child(secondary_button(
+                        "show-owner-files",
+                        "Owner access options",
+                        cx,
+                        |view, _, cx| {
+                            view.owner.expanded = true;
+                            cx.notify();
+                        },
+                    ))
+                    .into_any_element();
+            }
+            if !ready && !self.owner.expanded {
+                let (title, help, label, key) = if self.owner.key.is_none() {
+                    ("Use the PC that set up this Hub",
+                     "Setup couldn’t find the Hub’s owner key. If you saved it on this computer, choose the original private file. Your Hub password is separate.",
+                     "Choose owner key…", true)
+                } else if self.owner.hosts.is_none() {
+                    ("Use USB or choose your saved Hub record",
+                     "Connect this Hub directly with a USB data cable and choose Look again. For a network connection, use the trusted hosts file from the original setup.",
+                     "Choose trusted hosts…", false)
+                } else {
+                    (
+                        "Check the saved owner files",
+                        self.owner
+                            .problem()
+                            .unwrap_or("Check the original files for this Hub."),
+                        "Review files",
+                        false,
+                    )
+                };
+                return rows
+                    .child(notice_card(theme::warning(), title, help))
+                    .child(secondary_button(
+                        "missing-owner-file",
+                        label,
+                        cx,
+                        move |view, _, cx| {
+                            view.owner.expanded = true;
+                            if key || view.owner.hosts.is_none() {
+                                view.choose_owner(key, cx);
+                            }
+                            cx.notify();
+                        },
+                    ))
+                    .into_any_element();
+            }
+            if ready {
+                rows = rows.child(secondary_button(
+                    "hide-owner-files",
+                    "Hide owner access options",
+                    cx,
+                    |view, _, cx| {
+                        view.owner.expanded = false;
+                        cx.notify();
+                    },
+                ));
+            }
+            if usb {
+                if let Some(saved) = self.maintain.usb_approval.clone() {
+                    rows = rows.child(secondary_button(
+                        "forget-usb",
+                        "Forget this USB Hub",
+                        cx,
+                        move |view, _, cx| {
+                            if view.maintain.usb_approval.as_ref() == Some(&saved) {
+                                if saved.forget() {
+                                    view.invalidate_check();
+                                } else {
+                                    view.maintain.problem = Some(install::Stop::new(
+                                        "Couldn’t forget USB access",
+                                        "Choose Look again and retry.",
+                                    ));
+                                }
+                                cx.notify();
+                            }
+                        },
+                    ));
+                }
+            }
+        }
         for (id, label, key, path) in [
             ("owner-key", "Private key…", true, &self.owner.key),
             ("owner-hosts", "Trusted hosts…", false, &self.owner.hosts),
@@ -281,12 +442,24 @@ impl Setup {
                     .child(div().flex_1().min_w_0().truncate().child(name)),
             );
         }
-        let note = if demo {
+        let note = if cfg!(desktop_owner)
+            && !demo
+            && matches!(self.flow, Some(Flow::Update | Flow::Recover))
+            && self.maintain.address.read(cx).text().trim() == "192.168.7.1"
+        {
+            if self.owner.key.is_some() {
+                "Your saved files stay unchanged. Setup checks the USB key again after restart."
+            } else {
+                "Choose the private owner key for this USB Hub."
+            }
+        } else if demo {
             "Preview uses example files only. No keys are read."
         } else {
             self.owner
                 .problem()
-                .unwrap_or(if self.flow == Some(Flow::Install) {
+                .unwrap_or(if self.lan_install.is_some() {
+                    "Setup will verify owner access against the selected LAN Hub."
+                } else if self.flow == Some(Flow::Install) {
                     "Files selected. Access will be checked after Wi-Fi."
                 } else {
                     "Setup checks the existing host record and leaves both files unchanged."
@@ -311,6 +484,8 @@ enum Access {
     Unchecked,
     Checking,
     Verified(Files),
+    #[cfg(factory_install)]
+    FactoryReady,
     Failed(install::Stop),
 }
 
@@ -323,6 +498,17 @@ impl Choices {
             None
         }
     }
+
+    pub(super) fn install_ready(&self) -> bool {
+        #[cfg(factory_install)]
+        {
+            matches!(self.access, Access::Verified(_) | Access::FactoryReady)
+        }
+        #[cfg(not(factory_install))]
+        {
+            matches!(self.access, Access::Verified(_))
+        }
+    }
 }
 
 #[cfg(desktop_owner)]
@@ -332,18 +518,36 @@ impl Setup {
         {
             return;
         }
-        let Some(hub) = self.found().filter(|h| supported(h)) else {
-            return;
-        };
-        let Some(address) = self.hub_network().and_then(|w| w.address.clone()) else {
-            return;
-        };
-        let target = install::Target {
-            unit: hub.unit,
-            address,
-            // Read-only check. Never select an import policy on the user's behalf.
-            old_setup: OldSetup::Keep,
-            resume: false,
+        let target = if let Some(lan) = &self.lan_stock {
+            install::Target {
+                medium: install::Medium::Lan,
+                lan_model: Some(lan.model),
+                unit: Some(lan.unit),
+                address: lan.ip.to_string(),
+                // Read-only check. Never select an import policy on the user's behalf.
+                old_setup: OldSetup::Keep,
+                resume: false,
+                switched_618: lan.switched_618,
+                relocated_hosts: None,
+            }
+        } else {
+            let Some(hub) = self.found().filter(|h| supported(h)) else {
+                return;
+            };
+            let Some(address) = self.hub_network().and_then(|w| w.address.clone()) else {
+                return;
+            };
+            install::Target {
+                medium: install::Medium::Usb,
+                lan_model: None,
+                unit: hub.unit,
+                address,
+                // Read-only check. Never select an import policy on the user's behalf.
+                old_setup: OldSetup::Keep,
+                resume: false,
+                switched_618: false,
+                relocated_hosts: None,
+            }
         };
         let key = self.owner.key.clone();
         let hosts = self.owner.hosts.clone();
@@ -353,7 +557,23 @@ impl Setup {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { stock_backup::check_owner(target, key, hosts) })
+                .spawn(async move {
+                    #[cfg(factory_install)]
+                    if target.medium == install::Medium::Usb && !target.is_lan() {
+                        if let Ok(host) = install::host_at(&target.address) {
+                            let ssh_open = hng_core::net::port_open(
+                                &host,
+                                hng_core::hub::root::SSH_PORT,
+                                std::time::Duration::from_secs(2),
+                            )
+                            .unwrap_or(false);
+                            if !ssh_open {
+                                return Ok(None);
+                            }
+                        }
+                    }
+                    stock_backup::check_owner(target, key, hosts).map(Some)
+                })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 if view.flow == Some(Flow::Install)
@@ -361,7 +581,11 @@ impl Setup {
                     && Arc::ptr_eq(&id, &view.owner.generation)
                 {
                     view.owner.access = match result {
-                        Ok(files) => Access::Verified(files),
+                        Ok(Some(files)) => Access::Verified(files),
+                        #[cfg(factory_install)]
+                        Ok(None) => Access::FactoryReady,
+                        #[cfg(not(factory_install))]
+                        Ok(None) => Access::Unchecked,
                         Err(e) => Access::Failed(e),
                     };
                     cx.notify();
@@ -377,14 +601,32 @@ impl Setup {
         }
         let (title, help, content) = match &self.owner.access {
             Access::Verified(_) => return None,
+            #[cfg(factory_install)]
+            Access::FactoryReady => return None,
             Access::Checking => (
-                "Checking owner access",
-                "Setup is matching the connected Hub to its trusted SSH record. No settings are being copied or installed.",
+                if cfg!(factory_install) {
+                    "Checking your Hub"
+                } else {
+                    "Checking owner access"
+                },
+                if cfg!(factory_install) {
+                    "Setup is checking whether this Hub has already been set up before. No settings are being changed."
+                } else {
+                    "Setup is matching the connected Hub to its trusted SSH record. No settings are being copied or installed."
+                },
                 status_chip(theme::primary(), "Checking the Hub…", true).into_any_element(),
             ),
             Access::Failed(error) => (
-                "Owner access unconfirmed",
-                "A factory Hub without SSH access can’t continue. If this Hub already accepts your key, check the network and owner files.",
+                if cfg!(factory_install) {
+                    "Couldn’t verify this Hub"
+                } else {
+                    "Owner access unconfirmed"
+                },
+                if cfg!(factory_install) {
+                    "This Hub has already been opened before, so Setup needs the matching owner file to continue safely. Check your connection and saved key, or go back and choose another file."
+                } else {
+                    "A factory Hub without SSH access can’t continue. If this Hub already accepts your key, check the network and owner files."
+                },
                 div().flex().flex_col().gap_2()
                     .child(problem_card(error.title.clone(), error.detail.clone()))
                     .child(div().flex().child(error.diagnostic.button(cx)))
@@ -435,10 +677,14 @@ mod tests {
         assert!(supported(&hub));
         assert_eq!(hub.ssh_key, None);
         let target = install::Target {
+            medium: install::Medium::Usb,
+            lan_model: None,
             unit: hub.unit,
             address: "192.168.1.50".into(),
             old_setup: OldSetup::Keep,
             resume: false,
+            switched_618: false,
+            relocated_hosts: None,
         };
         assert!(target.verify_usb(&hub).is_ok());
         hub.model = Model::HubPro;
@@ -530,7 +776,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, desktop_owner))]
+#[cfg(all(test, desktop_owner, not(factory_install)))]
 #[test]
 fn missing_key_preview_can_select_both_examples_and_reach_backup_without_real_files() {
     let mut app = gpui::TestAppContext::single();
@@ -550,6 +796,40 @@ fn missing_key_preview_can_select_both_examples_and_reach_backup_without_real_fi
         assert!(view.backup_target().is_some());
         assert!(view.owner.verified().is_none());
         assert!(view.backup_approval.is_none());
+    })
+    .unwrap();
+}
+
+#[cfg(all(test, factory_install))]
+#[test]
+fn factory_install_allows_usb_stock_hub_without_existing_owner_files() {
+    use hng_core::hub::stock_export::fixture;
+    let mut app = gpui::TestAppContext::single();
+    let win = app.add_window(|w, cx| Setup::with_backend(Backend::Usb, w, cx));
+    win.update(&mut app, |view, _, cx| {
+        let mut hub = detect::simulated_hub(Some("Example".into()));
+        hub.unit = Some(fixture::unit());
+        hub.wifi = Some(Wifi {
+            network: Some("Home".into()),
+            state: "connected".into(),
+            address: Some("192.168.1.50".into()),
+            last_error: None,
+        });
+        view.detection = Detection::Found(hub);
+        view.flow = Some(Flow::Install);
+        view.lan_install = None;
+        view.lan_stock = None;
+        view.reset_owner(cx);
+        view.owner.key = None;
+        view.owner.hosts = None;
+        assert!(!view.missing_stock_key);
+
+        view.step = INSTALL;
+        view.old_setup = Some(OldSetup::Keep);
+        view.owner.access = Access::FactoryReady;
+        assert!(view.owner.verified().is_none());
+        assert!(view.owner.install_ready());
+        assert!(view.backup_target().is_some());
     })
     .unwrap();
 }

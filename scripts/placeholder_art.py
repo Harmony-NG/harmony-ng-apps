@@ -41,8 +41,8 @@ def main():
         assert tables[table], table
         draw(int(width), int(height), tables[table], int(width) * 0.3).save(OUT / name, optimize=True)
     draw(280, 232, [], 70).save(OUT / "harmony-hub.png", optimize=True)
-    for name in ("harmony-hub", "harmony-ultimate"):
-        (TV / f"{name}.imageset/{name}.png").write_bytes((OUT / f"{name}.png").read_bytes())
+    for name in [*(p[0] for p in pictures), "harmony-hub.png"]:
+        (TV / f"{Path(name).stem}.imageset" / name).write_bytes((OUT / name).read_bytes())
 
 
 if __name__ == "__main__":

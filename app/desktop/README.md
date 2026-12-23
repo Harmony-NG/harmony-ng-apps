@@ -4,7 +4,7 @@ Windows Setup guides owners through Hub installation without a terminal.
 It is written in Rust with [GPUI](https://gpui.rs/).
 
 > [!NOTE]
-> **Unified `0.60.0` Setup & Companion:** Windows, macOS, and Linux builds now share `hub_login` (`1–63` `[A-Za-z0-9_.@+-]` usernames including email addresses, Password Manager AutoFill URLs, and **Recover your Hub → Reset Hub web UI sign-in over SSH**). See [`harmony-ng-0.60.0-preview.2`](https://github.com/avias8/harmony-ng/releases/tag/harmony-ng-0.60.0-preview.2) for the universal macOS (`arm64` + `x86_64`) Setup `0.60.0` and GPUI Companion `0.60.0` preview.
+> **Unified `0.61.0` Setup & Companion:** Windows, macOS, and Linux builds now share `hub_login` (`1–63` `[A-Za-z0-9_.@+-]` usernames including email addresses, Password Manager AutoFill URLs, and **Recover your Hub → Reset Hub web UI sign-in over SSH**). There is no official download yet.
 
 <a id="save-a-logitech-settings-copy-in-setup-050"></a>
 
@@ -59,7 +59,7 @@ Windows stores the files in `%LOCALAPPDATA%\Harmony-NG\Backups\Logitech`.
 On macOS the base is `~/Library/Application Support/Harmony-NG/Backups/Logitech`.
 On either platform Setup uses a separate private folder per Hub. Keep this
 folder and all existing recovery directories outside cloud sync. For a
-computer without Setup, see [standalone settings backup](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/tools/STOCK_BACKUP_NATIVE.md).
+computer without Setup, see standalone settings backup.
 
 For an offline rehearsal use `--preview` with `HNG_DEMO` set to
 `install-backup-no-tar`, `install-backup-no-find`, `install-backup-trust`,
@@ -70,14 +70,14 @@ end at a simulated confirmation boundary. They never run an installer.
 
 In the Windows account review build, choose **Manage a Hub → Hub access** to
 sign in, manage remembered devices or forget a local account. Read the
-[Hub account and Bitwarden guide](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/docs/WINDOWS_HUB_ACCOUNTS.md) and
-[client integration notes](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/docs/MAC_HUB_ACCOUNT_HANDOFF.md). These additions
+Hub account and Bitwarden guide and
+client integration notes. These additions
 are separate from the published preview.
 
-**Published `0.60.0` Windows, Mac, and Linux Setup builds are unified end-to-end builds** (see the [Desktop Setup Walkthrough](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/docs/DESKTOP_SETUP_GUIDE.md)): they support factory/stock Logitech Hubs over USB (detection, optional stock firmware updates, 2.4 GHz Wi-Fi setup, automatic USB SSH enablement, verified `/cache` & `/data` backup, Linux 6.18 switch, and Harmony-NG deployment), plus upgrades and management for existing Harmony-NG Hubs. CI [owner-setup builds](WINDOWS_RELEASE.md) (`--features owner-setup`) continue to require an existing owner key over SSH.
+**Published `0.61.0` Windows, Mac, and Linux Setup builds are unified end-to-end builds** (see the Desktop Setup Walkthrough): they support factory/stock Logitech Hubs over USB (detection, optional stock firmware updates, 2.4 GHz Wi-Fi setup, automatic USB SSH enablement, verified `/cache` & `/data` backup, Linux 6.18 switch, and Harmony-NG deployment), plus upgrades and management for existing Harmony-NG Hubs. CI [owner-setup builds](WINDOWS_RELEASE.md) (`--features owner-setup`) continue to require an existing owner key over SSH.
 
 **Mac Setup is experimental.** The original upgrade-only Apple Preview
-does not poll USB. [Universal build 12](../../README.md#windows--mac-setup) is the full unified end-to-end build for standard Hubs on Logitech firmware (skins 97 and 106), replacing the earlier owner-only build 11.
+does not poll USB. Universal build 15 is the full unified end-to-end build for standard Hubs on Logitech firmware (skins 97 and 106), replacing the earlier owner-only build 11.
 System Report can show a Hub even when another program has its HID interface
 open. Close other Harmony tools and use one direct USB data cable.
 
@@ -91,7 +91,7 @@ checks the pinned SSH connection and USB identity before offering the backup.
 A mismatch, missing record or rejected key stops setup.
 
 Choose **Show in Finder**, verify both files are present and choose **Stop here**.
-[Build 9 completed a temporary backup on a physical Intel Mac](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/APPLE-INSTALL.md#intel-mac-backup-check).
+Build 9 completed a temporary backup on a physical Intel Mac.
 Repeat this test on each new candidate. Keep your working Hub and touchscreen
 on their current software until tested on a spare.
 
@@ -105,6 +105,22 @@ temporary backup still need validation.
 
 For Hub sign-in on Apple devices, see [Apple Password AutoFill](../apple-passwords/README.md)
 for the Bitwarden URI and signing requirements. Only a signed build with the associated domain can suggest saved Hub logins.
+
+## Companion's look and keys
+
+Open the Hub's name at the top of the sidebar for **Appearance**: System, Dark or
+Light. The choice stays on this computer.
+
+| Key | Does |
+| --- | --- |
+| Arrows, Enter, Backspace, Space, H, M, P, + and - | Use the remote, after a click on one of its keys |
+| Ctrl+N | Create an activity |
+| Ctrl+F | Search a device's commands |
+| Ctrl+S | Save the activity, device or button map |
+| Ctrl+R or F5 | Refresh |
+| Esc | Go back. Unsaved changes are asked about first |
+
+On a Mac, use Command in place of Ctrl.
 
 ## Devices and Remotes
 
@@ -143,6 +159,8 @@ Set up a TV, receiver, projector, switch or soundbar once, then choose the input
 it needs in each activity. The Hub works out the key presses and sends them after
 the activity's start steps. This needs Hub firmware that reports
 `input_switching`. On older firmware the apps ask you to update and change nothing.
+Firmware up to 4.1.9 keeps the names of the inputs in the profile, and later
+firmware (`input_switching_list`) in the device's own list. The apps read and write both.
 
 1. Open **Devices** and select **Input switching** beside the device. In
    Companion it is also under **Edit configuration** on the device's page. It
@@ -227,7 +245,7 @@ for the reviewed file and security limits.
 ## Linux
 
 For a Hub already running Harmony-NG, [install Companion on its own](linux/companion/README.md).
-The [Companion workflow](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/.github/workflows/linux-companion.yml) builds and tests both
+The Companion workflow builds and tests both
 CPU architectures without downloading the Setup runtime or assembling firmware. Run these
 commands from `app/desktop` on Ubuntu 24.04 with its build dependencies and the user-installed
 Freedesktop Platform 26.08. The last step installs and removes the beta on a disposable test
@@ -249,7 +267,7 @@ the [standalone Companion preview](linux/COMPANION_RELEASE.md) and updates the d
 
 See the [Linux guide](linux/LINUX.md) for downloads, USB checks and the hardware testing limits.
 Both programs support X11 and Wayland. From this directory with the dependencies listed in
-[the Linux build](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/.github/workflows/linux-desktop.yml), try either simulation.
+the Linux build, try either simulation.
 
 ```sh
 cargo run --locked --features owner-setup --bin harmony-ng-setup -- --preview
@@ -405,7 +423,7 @@ From this directory, run `cargo run --locked -- --preview` for a simulated Hub a
 connected to Wi-Fi. Check for the amber **Preview · Simulated Hub** label. Use made-up
 credentials. Launching without `--preview` uses real hardware by default.
 
-The manual [Setup downloads workflow](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/.github/workflows/setup-downloads.yml)
+The manual Setup downloads workflow
 tests the shared libraries and Setup, then produces Windows x64 and Apple Silicon ZIPs
 and SHA-256 files as seven-day workflow artifacts. It has read-only repository
 permissions. There is no tag trigger or publishing step. The Windows build is unsigned.

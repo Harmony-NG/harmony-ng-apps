@@ -59,6 +59,17 @@ import XCTest
         return activity.waitForExistence(timeout: 6)
     }
 
+    private func enter(_ text: String, into field: XCUIElement, _ app: XCUIApplication) {
+        let done = app.buttons["Done"]
+        field.tap()
+        // A cold simulator can drop this tap too. Tapping again only opens the
+        // keyboard, so it is safe to repeat while the field is still on screen.
+        if !done.waitForExistence(timeout: 8), field.exists, field.isHittable { field.tap() }
+        XCTAssertTrue(done.waitForExistence(timeout: 8), "The keyboard did not open")
+        app.typeText(text)
+        done.tap()
+    }
+
     func testAddFirstHub() async throws {
         try await setFixture()
         let app = XCUIApplication()
@@ -68,9 +79,7 @@ import XCTest
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         capture("Connect")
         XCTAssertFalse(app.buttons["Connect"].isEnabled)
-        field.tap()
-        app.typeText("127.0.0.1:18289")
-        if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+        enter("127.0.0.1:18289", into: field, app)
         let connect = app.buttons["Connect"]
         XCTAssertTrue(connect.waitForExistence(timeout: 6))
         XCTAssertTrue(connect.isEnabled)
@@ -94,9 +103,7 @@ import XCTest
         let byID = app.switches["Use Hub ID"]
         XCTAssertTrue(byID.waitForExistence(timeout: 10))
         byID.tap()
-        app.textFields["Hub ID"].tap()
-        app.typeText("studio")
-        if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+        enter("studio", into: app.textFields["Hub ID"], app)
         XCTAssertTrue(app.staticTexts["harmony-ng-studio.local"].waitForExistence(timeout: 4))
         let connect = app.buttons["Connect"]
         XCTAssertTrue(connect.isEnabled)
@@ -143,6 +150,7 @@ import XCTest
         capture("Navigation")
         app.buttons["key-Select"].tap()
         XCUIDevice.shared.rotateDigitalCrown(delta: 0.4)
+        capture("Volume")
         try await Task.sleep(for: .milliseconds(750))
         let first = try await events()
         XCTAssertEqual(first.first, ["player", "Select"])
@@ -280,9 +288,7 @@ import XCTest
         app.swipeUp()
         let password = app.secureTextFields.firstMatch
         XCTAssertTrue(password.waitForExistence(timeout: 4))
-        password.tap()
-        app.typeText("demo")
-        if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+        enter("demo", into: password, app)
         let remember = app.buttons["Sign in & remember"]
         XCTAssertTrue(remember.waitForExistence(timeout: 6))
         XCTAssertTrue(remember.isEnabled)
@@ -330,7 +336,9 @@ import XCTest
         let start = app.buttons["Start Watch TV"]
         capture("Activities")
         start.tap()
+        capture("Starting")
         XCTAssertTrue(app.buttons["key-Select"].waitForExistence(timeout: 8))
+        capture("Watch TV")
         app.buttons["key-Select"].tap()
         app.swipeLeft()
         XCTAssertTrue(app.buttons["key-ChannelUp"].waitForExistence(timeout: 4))
@@ -347,6 +355,7 @@ import XCTest
         let devices = app.buttons["Devices"]
         if !devices.isHittable { app.swipeUp() }
         XCTAssertTrue(devices.waitForExistence(timeout: 4))
+        capture("Shortcuts")
         devices.tap()
         let sound = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Soundbar'")).firstMatch
         XCTAssertTrue(sound.waitForExistence(timeout: 4))
@@ -370,6 +379,7 @@ import XCTest
         timer.tap()
         let duration = app.buttons["30 min"]
         XCTAssertTrue(duration.waitForExistence(timeout: 4))
+        capture("Durations")
         duration.tap()
         let cancel = app.buttons["Cancel timer"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 4))

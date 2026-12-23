@@ -2,7 +2,7 @@
 
 Open **Hub → Plugin status** with an administrator account to see available memory, free plugin storage, running device plugins and remote inputs. This page only reads the Hub on open and refresh. Older Hubs may omit measurements. Use the Plugin Library on iPhone, iPad or Mac for installation and configuration.
 
-The [integrated TestFlight beta](https://testflight.apple.com/join/mATMudD7) includes Watch with iOS build 19. Install it through TestFlight on your paired iPhone. The watchOS 10+ app connects directly to an existing Harmony-NG Hub and can operate independently after setup. The standalone Xcode scheme remains available for development.
+The Watch app is part of the iPhone app. There is no official download yet. The watchOS 10+ app connects directly to an existing Harmony-NG Hub and can operate independently after setup. Use the standalone Xcode scheme to build it.
 
 <p>
   <img src="Screenshots/Activities.png" alt="Active Apple TV and other available activities" width="162">
@@ -24,9 +24,10 @@ The [Apple password manager guide](../apple-passwords/README.md) describes how t
 ## Control a room
 
 - If an activity is already running, the watch opens its remote. Go back to **Activities** to see what’s active or start another one. Tap the signal icon for Hub details. When the Hub is offline, **Last active** shows the last known activity and **Retry Hub** checks the connection.
-- Tap the arrows around **OK** to navigate. The corner buttons are Back, Home, Menu and Mute. Unavailable keys stay dimmed in place.
+- Tap the arrows around **OK** to navigate, or hold one to repeat it. The remote takes the color of its activity. The corner buttons are Back, Home, Menu and Mute. Unavailable keys stay dimmed in place.
 - Swipe between navigation, playback and additional controls. Playback shows only mapped or available commands. Pages without applicable controls are skipped.
-- Turn the Digital Crown on a page marked **Crown volume**. The caption briefly shows the direction of the adjustment. The Hub does not report a volume level here. Turning the Crown on the page with **All commands** does not change the volume.
+- Turn the Digital Crown on the navigation or playback page to change the volume. A **Crown volume** caption shows until you have used it three times. A label briefly confirms the direction. The Hub does not report a volume level here. Turning the Crown on the page with **All commands** does not change the volume.
+- On Apple Watch models with Double Tap and watchOS 11 or later, Double Tap presses OK on the navigation page and Play on the playback page.
 - Open **All commands** to search by name. On a combined device, the route below the command helps distinguish entries. Use **Devices** from the activity list to control a visible device independently, even with no activity running.
 - **Sleep timer** lets the Hub turn off the current activity after 15 minutes to 4 hours. The timer keeps running when the watch sleeps. Changing activities clears it. Older firmware may lack this feature. **Power off** asks for confirmation before stopping the current activity.
 - Tap the gear beside the Hub name to refresh the device list and mappings, switch Hubs, or sign out. Swipe left on a Hub in the picker to forget it.
@@ -43,11 +44,11 @@ A remembered login uses a revocable **Harmony-NG · Apple Watch** token with the
 
 ## Automatic builds
 
-The [watchOS workflow](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/.github/workflows/app-watchos.yml) runs on pushes and pull requests that change this app, its shared code, signing configuration, artwork, license or workflow. It also accepts manual runs and tags of the form `watchos-v1.2.3`. These tags are separate from Hub firmware releases.
+The watchOS workflow runs on pushes and pull requests that change this app, its shared code, signing configuration, artwork, license or workflow. It also accepts manual runs and tags of the form `watchos-v1.2.3`. These tags are separate from Hub firmware releases.
 
 Each watch size gets a separate Mac runner. Both the 40 mm and 46 mm simulators must pass all unit and UI tests against loopback Hubs. If Xcode loses its test service before the UI runner starts, the job can restart that simulator once. Assertion failures block packaging. Once both sizes pass, the build job checks AutoFill, runs AppleHubKit and packaging tests, and builds for device and simulator. A newer push cancels the previous run on that branch. The workflow uses the checked-in Xcode project, so regenerate it when adding Swift files.
 
-Open a successful [GitHub Actions run](https://github.com/avias8/harmony-ng/actions/workflows/app-watchos.yml) and download its **HarmonyWatch** artifact. Branch and pull request builds are kept for 14 days and tag builds for 90 days. After extracting the download, run `shasum -a 256 -c SHA256SUMS` in its directory. The download contains
+Open a successful GitHub Actions run and download its **HarmonyWatch** artifact. Branch and pull request builds are kept for 14 days and tag builds for 90 days. After extracting the download, run `shasum -a 256 -c SHA256SUMS` in its directory. The download contains
 
 - A Release simulator app zip. Extract it and drag the app onto a booted Apple Watch simulator.
 - An unsigned watch-only Xcode archive zip with matching crash symbols. Installation on a physical watch requires a signed build.

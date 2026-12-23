@@ -3,3 +3,5 @@
 *.icns binary
 *.jpg binary
 *.ico binary
+# Exact copies from the core.
+support/core/** -text

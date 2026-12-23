@@ -7,10 +7,16 @@ mod demo;
 mod edit;
 mod editor;
 mod help;
+mod leave;
 use hng_desktop::icons;
 mod map_view;
 use hng_desktop::{mapper, model};
+#[cfg(any(target_os = "macos", test))]
+// Elsewhere only its tests use it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod placement;
 mod plugins;
+mod prefs;
 mod ui;
 
 use api::{Client, Error, Event, Listener, Origin};
@@ -29,16 +35,20 @@ use hng_core::hub::{
 use hng_desktop::account_form::{self, Choice, Form, Selection, SignIn, Submission};
 use hng_desktop::equipment::{self, Area, Link, Panel};
 use hng_desktop::{
-    remote_art,
+    remote_art, scroll,
     text_field::{self, TextField},
-    theme,
+    theme, window_frame,
 };
 use model::{Command, Hub, Page, State};
+use prefs::Look;
 use serde_json::Value;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-actions!(companion, [Submit, FocusNext, FocusPrevious]);
+actions!(
+    companion,
+    [Submit, FocusNext, FocusPrevious, Quit, Minimize, Zoom]
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -151,6 +161,8 @@ struct Companion {
     confirmed: Arc<Confirmed>,
     searching: bool,
     login: Option<Origin>,
+    /// Whether the sign-in form was on screen, to take the keys to it once when it appears.
+    asking: bool,
     preview_only: bool,
     client: Option<Client>,
     session: u64,
@@ -165,16 +177,25 @@ struct Companion {
     follow: bool,
     tab: Tab,
     sidebar: bool,
+    /// The Hub menu is open.
+    menu: bool,
+    look: Look,
+    font: SharedString,
     editor: Option<Editor>,
     library: Option<Entity<Panel>>,
     plugins: Option<plugins::Plugins>,
     demo_link: Option<Link>,
     help: Option<help::Help>,
+    /// Whether the question about changes that are not saved is shown.
+    leaving: bool,
     mapper: Option<mapper::Draft>,
     demo_maps: std::collections::HashMap<String, Value>,
     pending: Option<&'static str>,
     problem: Option<String>,
     feedback: Option<(String, Instant)>,
+    /// The key of the on-screen remote used just now, and how many have been used.
+    pressed: Option<String>,
+    presses: usize,
     remote_feedback: RemoteFeedback,
     epoch: Instant,
     width: f32,
@@ -218,6 +239,8 @@ enum OpenResult {
     Connected(Box<(Client, Hub)>),
 }
 
+/// What `pending` says while one command is on its way.
+const SENDING: &str = "Sending…";
 const CLIENT: account::App = account::App::Companion;
 
 fn open_hub(
@@ -299,6 +322,7 @@ impl Companion {
             confirmed: Arc::default(),
             searching: false,
             login: None,
+            asking: false,
             preview_only,
             client: None,
             session: 0,
@@ -313,21 +337,38 @@ impl Companion {
             follow: true,
             tab: Tab::Pad,
             sidebar: false,
+            menu: false,
+            look: Look::load(),
+            font: hng_desktop::ui_font::family(cx),
             editor: None,
             library: None,
             plugins: None,
             demo_link: None,
             help: None,
             mapper: None,
+            leaving: false,
             demo_maps: Default::default(),
             pending: None,
             problem: None,
             feedback: None,
+            pressed: None,
+            presses: 0,
             remote_feedback: RemoteFeedback::default(),
             epoch: Instant::now(),
             width: 1100.,
             height: 780.,
         };
+        app.look.apply(window);
+        cx.observe_window_appearance(window, |this, window, cx| {
+            this.look.apply(window);
+            cx.notify()
+        })
+        .detach();
+        // Keys work wherever the focused control goes away, such as when a page opens over it.
+        // Not the remote: there the next key would go to the Hub.
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.root, cx))
+            .detach();
+        window.focus(&app.root, cx);
         if preview_only {
             app.open_demo(window, cx);
         } else if let Some(address) = address {
@@ -442,6 +483,14 @@ impl Companion {
         .detach();
         self.sidebar = false;
         self.library = Some(panel);
+        cx.notify()
+    }
+    fn set_look(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
+        self.look = look;
+        look.save();
+        look.apply(window);
+        // The text fields draw themselves.
+        window.refresh();
         cx.notify()
     }
     fn demo(&self) -> bool {
@@ -586,6 +635,8 @@ impl Companion {
                                 s.profiles.clear()
                             }
                         }
+                        // Back to the password, which was cleared.
+                        this.asking &= !signing;
                         this.problem = Some(if signing && e == Error::Login {
                             "Check your Hub username and password.".into()
                         } else {
@@ -738,6 +789,7 @@ impl Companion {
         self.feedback = None;
         self.remote_feedback = RemoteFeedback::default();
         self.sidebar = false;
+        self.menu = false;
         self.login = None;
         self.page = Page::Home;
         self.follow = true;
@@ -826,6 +878,7 @@ impl Companion {
         self.tab = Tab::Pad;
         self.sidebar = false;
         self.feedback = None;
+        self.pressed = None;
         if self.online {
             self.problem = None;
         }
@@ -1017,6 +1070,7 @@ impl Companion {
             .is_some_and(|(_, at)| at.elapsed() > Duration::from_millis(2600))
         {
             self.feedback = None;
+            self.pressed = None;
             redraw = true;
         }
         if self.need_sync
@@ -1058,6 +1112,8 @@ impl Companion {
         let Some(command) = self.hub.as_ref().and_then(|h| h.resolve(&self.page, key)) else {
             return;
         };
+        self.pressed = Some(key.to_owned());
+        self.presses += 1;
         window.focus(&self.pad, cx);
         self.send(command, cx);
     }
@@ -1083,12 +1139,46 @@ impl Companion {
             cx.notify();
             return;
         };
-        self.pending = Some("Sending…");
+        self.pending = Some(SENDING);
         let session = self.session;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { client.send(&command) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.session != session {
+                    return;
+                }
+                this.pending = None;
+                match result {
+                    Ok(()) => this.feedback = Some((feedback, Instant::now())),
+                    Err(e) => this.failed(e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn pulse_ir(&mut self, port_mask: i64, label: String, cx: &mut Context<Self>) {
+        if !self.may_operate() {
+            return;
+        }
+        let feedback = format!("Pulsed {label}");
+        self.problem = None;
+        let Some(client) = self.client.clone() else {
+            self.feedback = Some((feedback, Instant::now()));
+            cx.notify();
+            return;
+        };
+        self.pending = Some("Pulsing…");
+        let session = self.session;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { client.pulse_ir(port_mask) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.session != session {
@@ -1169,6 +1259,12 @@ impl Companion {
     }
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let stroke = &event.keystroke;
+        if stroke.key == "escape" && !event.is_held {
+            if self.step_back(window, cx) {
+                cx.stop_propagation()
+            }
+            return;
+        }
         if !self.pad.is_focused(window)
             || self.sidebar
             || self.tab != Tab::Pad
@@ -1225,8 +1321,19 @@ impl Companion {
 
 impl Render for Companion {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.width = window.viewport_size().width.into();
-        self.height = window.viewport_size().height.into();
+        let room = window_frame::content_size(window);
+        self.width = room.width.into();
+        self.height = room.height.into();
+        let asking = self.hub.is_none() && self.login.is_some();
+        if asking && !self.asking {
+            self.form.focus(window, cx);
+        }
+        self.asking = asking;
+        let title = if self.preview_only {
+            "Harmony-NG Companion Preview"
+        } else {
+            "Harmony-NG Companion"
+        };
         let content = if let Some(hub) = &self.hub {
             if let Some(page) = &self.plugins {
                 self.plugins_view(page, cx)
@@ -1246,9 +1353,9 @@ impl Render for Companion {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::canvas())
             .text_color(theme::text())
             .text_size(px(14.))
+            .font_family(self.font.clone())
             .key_context("Companion")
             .track_focus(&self.root)
             .on_action(cx.listener(|this, _: &Submit, window, cx| {
@@ -1260,8 +1367,12 @@ impl Render for Companion {
             }))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
+            .on_action(cx.listener(Self::on_save))
+            .on_action(cx.listener(Self::on_refresh))
+            .on_action(cx.listener(Self::on_new))
+            .on_action(cx.listener(Self::on_find))
             .on_key_down(cx.listener(Self::key_down))
-            .child(content)
+            .child(window_frame::frame(title, true, content, window))
     }
 }
 
@@ -1290,6 +1401,95 @@ fn standalone_and_bundled_launchers_are_distinct() {
     let bundle = launcher(Path::new("/usr/lib/harmony-ng/harmony-ng-companion"));
     assert_eq!(bundle.1, "harmony-ng-companion");
     assert_ne!(bundle.0, app.0);
+}
+
+/// Quit the Companion from the Quit menu item and Command-Q. Nothing the Companion does needs
+/// finishing before it exits: closing its window already quits it.
+#[cfg(target_os = "macos")]
+fn bind_quit(cx: &mut App, quit: impl Fn(&App) + 'static) {
+    cx.on_action(move |_: &Quit, cx| quit(cx));
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+}
+
+/// Minimize and Zoom in the Window menu, with macOS's own key for Minimize.
+#[cfg(target_os = "macos")]
+fn bind_window(cx: &mut App) {
+    fn front(cx: &mut App, act: impl FnOnce(&Window) + 'static) {
+        // GPUI takes the active window out of App during action dispatch.
+        cx.defer(move |cx| {
+            if let Some(window) = cx.active_window() {
+                let _ = window.update(cx, |_, window, _| act(window));
+            }
+        });
+    }
+    cx.on_action(|_: &Minimize, cx| front(cx, Window::minimize_window));
+    cx.on_action(|_: &Zoom, cx| front(cx, Window::zoom_window));
+    cx.bind_keys([KeyBinding::new("cmd-m", Minimize, None)]);
+}
+
+/// macOS gives an app no menus of its own: without these the app menu opens empty and greyed
+/// out, and Command-Q does nothing, because macOS sends it through the Quit menu item. The Edit
+/// menu shows the text fields' Cut, Copy, Paste and Select All, with their keys from
+/// `text_field::bind_keys`. macOS lists the open windows under the menu named Window.
+#[cfg(target_os = "macos")]
+fn mac_menus(cx: &mut App) {
+    use gpui::{Menu, MenuItem, OsAction};
+    use text_field::{Copy, Cut, Paste, SelectAll};
+
+    bind_quit(cx, App::quit);
+    bind_window(cx);
+    cx.set_menus(vec![
+        Menu {
+            name: "Harmony-NG Companion".into(),
+            items: vec![MenuItem::action("Quit Harmony-NG Companion", Quit)],
+            disabled: false,
+        },
+        Menu {
+            name: "Edit".into(),
+            items: vec![
+                MenuItem::os_action("Cut", Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", Paste, OsAction::Paste),
+                MenuItem::separator(),
+                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            ],
+            disabled: false,
+        },
+        Menu {
+            name: "Window".into(),
+            items: vec![
+                MenuItem::action("Minimize", Minimize),
+                MenuItem::action("Zoom", Zoom),
+            ],
+            disabled: false,
+        },
+    ]);
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[gpui::test]
+fn quit_from_menu_and_command_q(cx: &mut gpui::TestAppContext) {
+    use std::{cell::Cell, rc::Rc};
+
+    struct Empty;
+    impl Render for Empty {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    // GPUI's test platform ignores quit, so count calls to the exit hook.
+    let exits = Rc::new(Cell::new(0));
+    let counter = exits.clone();
+    cx.update(|cx| bind_quit(cx, move |_| counter.set(counter.get() + 1)));
+    let win = cx.add_window(|_, _| Empty);
+    cx.dispatch_action(win.into(), Quit);
+    cx.simulate_keystrokes(win.into(), "cmd-q");
+    assert_eq!(
+        exits.get(),
+        2,
+        "the menu item and Command-Q should both quit"
+    );
 }
 
 fn main() {
@@ -1332,12 +1532,16 @@ fn main() {
         }
     }
     gpui_platform::application().run(move |cx: &mut App| {
+        hng_desktop::motion::follow_system(cx);
         text_field::bind_keys(cx);
+        #[cfg(target_os = "macos")]
+        mac_menus(cx);
         cx.bind_keys([
             KeyBinding::new("enter", Submit, Some("TextField")),
             KeyBinding::new("tab", FocusNext, None),
             KeyBinding::new("shift-tab", FocusPrevious, None),
         ]);
+        leave::bind_keys(cx);
         let (w, h) = cx
             .primary_display()
             .map(|d| {
@@ -1348,7 +1552,27 @@ fn main() {
                 )
             })
             .unwrap_or((1060., 730.));
-        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+        let least = size(px(386.), px(510.));
+        let first = (None, Bounds::centered(None, size(px(w), px(h)), cx));
+        #[cfg(target_os = "macos")]
+        let first = (!preview)
+            .then(|| placement::restore(least, cx))
+            .flatten()
+            .unwrap_or(first);
+        let (display_id, bounds) = first;
+        #[cfg(target_os = "macos")]
+        let place = std::rc::Rc::new(std::cell::RefCell::new(None::<placement::Placement>));
+        #[cfg(target_os = "macos")]
+        {
+            let place = place.clone();
+            cx.on_app_quit(move |_| {
+                if let Some(place) = place.borrow().as_ref().filter(|_| !preview) {
+                    place.save();
+                }
+                async {}
+            })
+            .detach();
+        }
         cx.open_window(
             WindowOptions {
                 app_id: Some(app_id.into()),
@@ -1361,13 +1585,29 @@ fn main() {
                         }
                         .into(),
                     ),
+                    appears_transparent: window_frame::OWN_BAR,
                     ..Default::default()
                 }),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(386.), px(510.))),
+                display_id,
+                window_min_size: Some(least),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| Companion::new(window, cx, preview, address)),
+            move |window, cx| {
+                cx.new(|cx| {
+                    #[cfg(target_os = "macos")]
+                    {
+                        place.replace(placement::Placement::of(window, cx));
+                        cx.observe_window_bounds(window, move |_, window, cx| {
+                            if let Some(now) = placement::Placement::of(window, cx) {
+                                place.replace(Some(now));
+                            }
+                        })
+                        .detach();
+                    }
+                    Companion::new(window, cx, preview, address)
+                })
+            },
         )
         .detach_and_log_err(cx);
         cx.on_window_closed(|cx, _| {

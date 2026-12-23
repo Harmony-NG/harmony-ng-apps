@@ -85,6 +85,10 @@ enum Page {
     Remotes,
 }
 
+fn needs_admin(page: Page, role: &str) -> bool {
+    matches!(page, Page::Plugins { .. } | Page::Remotes) && role != "admin"
+}
+
 enum View {
     Connected(Vec<DeviceGrant>, Option<&'static str>),
     Plugins(OnHub, Vec<Entry>, Option<Vec<String>>),
@@ -106,6 +110,10 @@ fn content(
     let view = (|| {
         if !simulated {
             if let Some(access) = session.access() {
+                if needs_admin(page, access.role()) {
+                    return Err(Stop::new("Sign in as the Hub admin",
+                        "This account can control the Hub. Device setup and pairing need the Hub admin account."));
+                }
                 if let Err(error) = ui::accounts(CLIENT).setup_ram(access, nearby, history) {
                     session.invalidate();
                     return Err(stopped(error));
@@ -156,6 +164,20 @@ fn same_journey(known: &Session, selection: &Selection) -> bool {
         })
 }
 
+// Discovery only supplies a candidate. Selection::local probes its LAN address
+// again and open() matches the verified unit before any sign-in or restoration.
+fn same_lan_hub(
+    rows: &[FoundHub],
+    expected: hng_core::hub::unit_id::UnitId,
+) -> Option<&FoundHub> {
+    rows.iter().find(|h| {
+        h.address != hng_core::remote::usb_net::HUB_IP
+            && !h.address.is_loopback()
+            && account::local(h.address.into())
+            && hng_core::hub::unit_id::UnitId::from_serial(&h.id) == Some(expected)
+    })
+}
+
 struct Opened {
     host: Host,
     auth: Auth,
@@ -189,6 +211,10 @@ fn open(
         };
         (parsed.clone(), preview(&parsed), auth)
     } else {
+        #[cfg(desktop_owner)]
+        if parsed.as_str() == "192.168.7.1" && hng_core::remote::usb_net::hub_adapter().is_none() {
+            return Err(Stop::new("USB Hub disconnected", "Reconnect one Hub and choose Look again."));
+        }
         let selection = Selection::local(CLIENT, parsed.as_str(), found).map_err(stopped)?;
         let target = selection
             .target
@@ -446,7 +472,14 @@ impl Setup {
     pub fn open_windows_hub(&mut self, address: String, cx: &mut Context<Self>) {
         let page = self.page();
         let backend = self.backend;
-        let guide_target = self.upgrade.as_ref().map(|g| g.target.clone());
+        let just_joined = self
+            .upgrade
+            .as_ref()
+            .is_some_and(|g| g.network == upgrade::Network::Joining);
+        let guide_target = self.upgrade.as_mut().map(|g| {
+            g.network = upgrade::Network::Idle;
+            g.target.clone()
+        });
         let expected = if let Some(g) = &guide_target {
             g.unit
         } else if self.accounts.first || self.plugins.after_install || self.remotes.after_install {
@@ -481,15 +514,36 @@ impl Setup {
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .find(|h| h.address.to_string() == address)
+            .find(|h| !h.id.is_empty() && h.address.to_string() == address)
             .cloned();
         let task = cx.spawn(async move |this, cx| {
             let fence = attempt.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    let (mut address, mut found) = (address, found);
                     if let Some(target) = guide_target.filter(|_| backend != Backend::Simulated) {
                         maintain::verify_fork(&target)?;
+                        if maintain::usb_address(&target.address) {
+                            let unit = target.unit.ok_or_else(install::identity_stop)?;
+                            let tries = if just_joined { 12 } else { 1 };
+                            found = None;
+                            for _ in 0..tries {
+                                if !fence.active() {
+                                    return Err(stopped(account::Error::Cancelled));
+                                }
+                                let rows =
+                                    hng_core::hub::find::discover(hng_core::hub::find::LISTEN);
+                                if let Some(lan) = same_lan_hub(&rows, unit) {
+                                    address = lan.address.to_string();
+                                    found = Some(lan.clone());
+                                    break;
+                                }
+                            }
+                            if found.is_none() {
+                                return Ok(None);
+                            }
+                        }
                     }
                     open(
                         backend,
@@ -503,6 +557,7 @@ impl Setup {
                         known,
                         &fence,
                     )
+                    .map(Some)
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -511,12 +566,22 @@ impl Setup {
                 }
                 this.set_wait(false, false);
                 match result {
-                    Ok(Opened {
+                    Ok(None) => {
+                        if let Some(g) = &mut this.upgrade {
+                            g.network = upgrade::Network::Needed;
+                        }
+                    }
+                    Ok(Some(Opened {
                         selection,
                         host,
                         auth,
                         read,
-                    }) => {
+                    })) => {
+                        if this.upgrade.is_some() {
+                            this.maintain
+                                .address
+                                .update(cx, |f, cx| f.set_text(host.as_str(), cx));
+                        }
                         this.login.set(selection, cx);
                         if page == Page::Remotes {
                             this.remotes.host = Some(host);
@@ -632,7 +697,12 @@ impl Setup {
         self.plugins.username.update(cx, |f, cx| f.set_text("", cx));
         self.plugins.password.update(cx, |f, cx| f.set_text("", cx));
         self.plugins.confirm.update(cx, |f, cx| f.set_text("", cx));
-        if !session.expired() && session.signed_in() {
+        if !session.expired()
+            && session.signed_in()
+            && session
+                .access()
+                .is_none_or(|a| !needs_admin(self.page(), a.role()))
+        {
             if let Some(access) = session.access() {
                 self.ram.remember(access);
             }
@@ -652,6 +722,10 @@ impl Setup {
                 self.plugins.on_hub = Some(hub);
                 self.plugins.entries = entries;
                 self.plugins.set_review(names);
+                #[cfg(desktop_owner)]
+                if self.plugins.ready_for_matter() && self.backend == Backend::Usb {
+                    self.open_matter(None, cx);
+                }
             }
             Ok(View::Remotes(list)) => self.remotes_open(session, list, cx),
             Err(e) => self.account_error(e),
@@ -660,7 +734,7 @@ impl Setup {
     /// A failed portal request or WebSocket may invalidate the same grant
     /// held by another step. Never silently replay the action after login.
     pub fn check_expiry(&mut self, cx: &mut Context<Self>) {
-        if self.step != flows::WORK
+        if (self.step != flows::WORK && self.plugins.matter.is_none())
             || !matches!(self.flow, Some(Flow::Remotes | Flow::Plugins))
             || !self.accounts.active.as_ref().is_some_and(Session::expired)
         {
@@ -1164,6 +1238,41 @@ impl Setup {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
+
+    #[test]
+    fn limited_grants_do_not_authorize_setup_or_trigger_pairing() {
+        for matter in [false, true] {
+            let page = Page::Plugins { matter };
+            assert!(needs_admin(page, "user"));
+            assert!(needs_admin(page, ""));
+            assert!(!needs_admin(page, "admin"));
+        }
+        assert!(!needs_admin(Page::Account, "user"));
+        assert!(needs_admin(Page::Remotes, "user"));
+    }
+
+    #[test]
+    fn usb_handoff_finds_only_the_matching_factory_unit_on_lan() {
+        use hng_core::hub::unit_id::UnitId;
+        let id = "20200101000000-123456";
+        let make = |id: &str, address| FoundHub {
+            address,
+            id: id.into(),
+            name: "Harmony Hub".into(),
+            version: Some("4.1.2".into()),
+            auth: true,
+            ram: None,
+        };
+        let unit = UnitId::from_serial(id).unwrap();
+        let mut rows = vec![
+            make(id, hng_core::remote::usb_net::HUB_IP),
+            make("20200101000000-123457", [10, 0, 0, 245].into()),
+            make("", [10, 0, 0, 121].into()),
+        ];
+        assert!(same_lan_hub(&rows, unit).is_none());
+        rows[2].id = id.to_owned();
+        assert_eq!(same_lan_hub(&rows, unit).unwrap().address, rows[2].address);
+    }
 
     #[test]
     fn native_guides_match_the_apple_clients() {

@@ -1,8 +1,8 @@
-# Harmony-NG for Linux 0.60.0 · Preview 2 · revision 2
+# Harmony-NG for Linux 0.61.0 · Preview 1
 
-This download includes **Setup** and **Companion**. Setup is a pure-Rust unified end-to-end installer for standard Logitech Harmony Hubs (detection, optional stock firmware updates, 2.4 GHz Wi-Fi setup, automatic USB SSH enablement, verified `/cache` & `/data` backup, Linux 6.18 switch, and Harmony-NG 4.0.2 deployment), plus upgrades and management for existing Harmony-NG v4 Hubs. See the [visual walkthrough](https://github.com/avias8/harmony-ng/blob/main/docs/DESKTOP_SETUP_GUIDE.md). Companion controls an existing Harmony-NG Hub over your local network.
+This download includes **Setup** and **Companion**. Setup is a pure-Rust unified end-to-end installer for standard Logitech Harmony Hubs (detection, optional stock firmware updates, 2.4 GHz Wi-Fi setup, automatic USB SSH enablement, verified `/cache` & `/data` backup, Linux 6.18 switch, and Harmony-NG 4.0.2 deployment), plus upgrades and management for existing Harmony-NG v4 Hubs. See the visual walkthrough. Companion controls an existing Harmony-NG Hub over your local network.
 
-The bundled runtime is 4.0.2 even though the repository firmware is 4.0.3. Leave newer Hubs on their current version. Setup and Companion remember sign-ins separately using Linux Secret Service. If secure storage is unavailable, use one-time sign-in.
+Setup installs Hub firmware 4.0.5. Leave newer Hubs on their current version. Setup and Companion remember sign-ins separately using Linux Secret Service. If secure storage is unavailable, use one-time sign-in.
 
 **Hardware testing preview.** Linux USB detection has been exercised with virtual devices. First installs, upgrades, migration and recovery still need physical testing. Start with a spare Hub or remote, keep a private backup and leave equipment you rely on unchanged. Converting stock firmware can leave a device unable to start. A successful USB check only confirms communication.
 
@@ -15,7 +15,7 @@ Use a graphical Linux desktop with X11 or Wayland, glibc 2.39 or later and a wor
 | x86_64 (Intel or AMD) | `harmony-ng-desktop-amd64.deb` | `Harmony-NG-Linux-x86_64.tar.gz` |
 | aarch64 (64-bit Arm) | `harmony-ng-desktop-arm64.deb` | `Harmony-NG-Linux-aarch64.tar.gz` |
 
-Download your file and `SHA256SUMS.txt` from the [same GitHub release](https://github.com/avias8/harmony-ng/releases/tag/harmony-ng-0.60.0-preview.2). From that folder run `sha256sum --ignore-missing -c SHA256SUMS.txt` and check that your file shows **OK**. These preview packages are unsigned.
+Download your file and `SHA256SUMS.txt` from the same release. From that folder run `sha256sum --ignore-missing -c SHA256SUMS.txt` and check that your file shows **OK**. These preview packages are unsigned.
 
 ### Install the desktop launchers
 
@@ -59,7 +59,7 @@ These previews use simulated Hubs and remotes. In normal Companion, **Try demo**
 
 1. Close other Harmony programs. Use a known micro-USB **data** cable directly to the computer, with one device at a time. Wake a touchscreen, or allow the Hub to finish starting.
 2. In Setup, open **Check USB connection**, select **Hub** or **Touchscreen**, then choose **Check USB**. A touchscreen already in USB Ethernet mode needs the separate **Check remote** readiness check.
-3. To share a result, choose **Copy report** and then **Open GitHub Issues**. Paste the report into the [Linux USB test form](https://github.com/avias8/harmony-ng/issues/new?template=linux-usb.yml). Include the device model, Linux distribution, kernel version, CPU type and package choice. Successful results help too.
+3. To share a result, choose **Copy report** and then **Open GitHub Issues**. Paste the report into the [Linux USB test form](https://github.com/Harmony-NG/harmony-ng-apps/issues/new). Include the device model, Linux distribution, kernel version, CPU type and package choice. Successful results help too.
 4. Review your report before submitting. **Issues are public.** Leave out serial numbers, Wi-Fi credentials, addresses, access tokens, owner keys and backup files. Setup sends nothing automatically.
 
 The same read-only tests are available in a terminal. Run `harmony-ng-setup --check-usb` for a Hub or `harmony-ng-setup --check-remote-usb` for a stock touchscreen.
@@ -68,7 +68,7 @@ Exit codes are 0 for a successful read, 6 when no matching device is found, 7 fo
 
 ## Set up or back up a stock Hub
 
-Use a standard Harmony Hub O-R0004 (USB `046d:c129`, skin 97 or 106). The Pro 2400 Hub has a power-only port. See the [Desktop Setup Walkthrough](https://github.com/avias8/harmony-ng/blob/main/docs/DESKTOP_SETUP_GUIDE.md) for screenshots of every step.
+Use a standard Harmony Hub O-R0004 (USB `046d:c129`, skin 97 or 106). The Pro 2400 Hub has a power-only port. See the Desktop Setup Walkthrough for screenshots of every step.
 
 1. Open Setup with one Hub connected by USB. Check the detected model and firmware (and optionally update older stock firmware in-app).
 2. Configure 2.4 GHz Wi-Fi over USB or keep the Hub's existing network on the same LAN as this computer.

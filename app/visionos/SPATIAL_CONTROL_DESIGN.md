@@ -25,7 +25,7 @@ Use [WidgetKit spatial widgets](https://developer.apple.com/documentation/widget
 
 ### Bind to a physical Hub
 
-Extend [AppleHubKit](../apple-shared/Sources/AppleHubKit) to expose the factory `hub_id` from `GET /api/status`. Use Bonjour TXT `id` to locate candidates. See [Hub status, discovery and authentication](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/docs/API.md), sections 1 and 11.
+Extend [AppleHubKit](../apple-shared/Sources/AppleHubKit) to expose the factory `hub_id` from `GET /api/status`. Use Bonjour TXT `id` to locate candidates. See [Hub status, discovery and authentication](https://github.com/Harmony-NG/harmony-ng/blob/c2c4f0e5eed1bb643ab2562f7f5d443af512303e/docs/API.md), sections 1 and 11.
 
 | Local record | Stored fields | Lifetime |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ Extend [AppleHubKit](../apple-shared/Sources/AppleHubKit) to expose the factory 
 
 ### Make the remote responsive
 
-Use the authenticated WebSocket snapshot and events for activity progress, device state and remote status. Route taps through `send_command` with `live` enabled. Keep HTTP polling and `/api/ir-send` as fallback when the socket is unavailable before dispatch. Surface rejections. Do not replay a command whose delivery is uncertain. Follow [API sections 5, 10 and 11](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/docs/API.md).
+Use the authenticated WebSocket snapshot and events for activity progress, device state and remote status. Route taps through `send_command` with `live` enabled. Keep HTTP polling and `/api/ir-send` as fallback when the socket is unavailable before dispatch. Surface rejections. Do not replay a command whose delivery is uncertain. Follow [API sections 5, 10 and 11](https://github.com/Harmony-NG/harmony-ng/blob/c2c4f0e5eed1bb643ab2562f7f5d443af512303e/docs/API.md).
 
 - Bind commands and event handlers to a session generation. On a target change, cancel pending sends and ignore stale replies. Refresh state before re-enabling controls.
 - Support hold-to-repeat for volume, channels and navigation. End a hold on release, focus loss, scene deactivation, disconnect or target change. Never repeat power or activity actions.

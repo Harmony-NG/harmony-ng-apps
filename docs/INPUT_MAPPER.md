@@ -72,7 +72,7 @@ assignments only. PS3 mappings have no touchscreen list.
 
 ## Input plugin contract
 
-The apps read a [remote input plugin](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/docs/PLUGINS.md#remote-input-plugins)'s name,
+The apps read a [remote input plugin](https://github.com/Harmony-NG/harmony-ng/blob/c2c4f0e5eed1bb643ab2562f7f5d443af512303e/docs/PLUGINS.md#remote-input-plugins)'s name,
 buttons and layout from the manifest the Hub reports. They carry only the
 product photo, which the plugin names by its SHA-256. The optional layout
 gives one button centre per event, measured from the upper left on a canvas

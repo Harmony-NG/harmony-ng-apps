@@ -1,6 +1,6 @@
 # Releasing Linux Companion
 
-The [Linux Companion workflow](https://github.com/avias8/harmony-ng/blob/e6676485948fa13d0c79312429eb21b8df7e4fdc/.github/workflows/linux-companion.yml) publishes
+The Linux Companion workflow publishes
 the standalone controller for Intel/AMD and ARM64. The combined Linux Setup download,
 Hub firmware, device updates and store accounts have separate release processes.
 
@@ -20,7 +20,7 @@ run commit and `refs/heads/main`. This option never creates a tag or publishes f
 
 ## Publish the next preview
 
-1. Push the reviewed changes to `main`. Check [the branch build](https://github.com/avias8/harmony-ng/actions/workflows/linux-companion.yml) and the Companion version in [companion-version.txt](../assets/companion-version.txt). When changing that version, also update the version in the [AppStream source](companion/io.github.avias8.harmonyng.companion.metainfo.xml).
+1. Push the reviewed changes to `main`. Check the branch build and the Companion version in [companion-version.txt](../assets/companion-version.txt). When changing that version, also update the version in the [AppStream source](companion/io.github.avias8.harmonyng.companion.metainfo.xml).
 2. Fetch the branch and tags, and review the commit and existing preview numbers.
 
    ```sh
@@ -37,7 +37,7 @@ run commit and `refs/heads/main`. This option never creates a tag or publishes f
    git push origin "refs/tags/$tag"
    ```
 
-4. Follow the [Linux Companion run](https://github.com/avias8/harmony-ng/actions/workflows/linux-companion.yml) and the subsequent [Pages deployment](https://github.com/avias8/harmony-ng/actions/workflows/pages.yml). Confirm the visible preview number and both CPU choices on the [download page](https://www.avivarma.ca/harmony-ng/companion/).
+4. Follow the Linux Companion run and the subsequent Pages deployment. Confirm the visible preview number and both CPU choices on the download page.
 
 Reserve the tag prefix for release maintainers. The release workflow uses the repository's
 built-in token. The build jobs have read access. The attestation job runs without a source

@@ -1,13 +1,15 @@
 {
   "repository": "https://github.com/avias8/harmony-ng",
-  "revision": "e6676485948fa13d0c79312429eb21b8df7e4fdc",
+  "revision": "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66",
   "ios_manifest_revision": "d05e9c01cf10aecca657d1f24f21008b229a5209",
-  "gpui_ios_revision": "88a071dbf3f873756ba2721d8dc150812f804d52",
+  "gpui_ios_revision": "b452e9d6c528294b1d33a1e12db7e2caebc1aaea",
   "snapshot_blobs": {
-    "support/core/VERSION": "a2cec7aff418bbc41322af26ccbf723b04eac2f2",
-    "support/core/ota_keys.h": "92524d6b2a77ccd04e521abee665e4322a55c018",
+    "support/core/VERSION": "18837e703d86e02a82d3525a10a24bd9fdf29ea1",
+    "support/core/ota_keys.h": "cd714370162a0bfbbbe722b4a48e169987757f8d",
     "app/hub-account/src/ram/capacity.rs": "c0f746ed2dcc0601bbf98aebf6f807df4136e8f7",
     "tests/fixtures/activity-reconnect.json": "2c73d906a69d20170678a4dea6aaeabcee943ccc",
-    "tests/fixtures/hub_ram.json": "35eac32da543b922865738ed66bed6b9eaef6d92"
+    "tests/fixtures/hub_ram.json": "35eac32da543b922865738ed66bed6b9eaef6d92",
+    "support/core/update.sh": "e8aaf13fd320ae5cee55ebb08eb3f1ed3dda825f",
+    "support/core/setup_remote_driver.ps1": "310e4e52dc39bda3028684755d430711b02fb124"
   }
 }

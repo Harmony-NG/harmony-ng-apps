@@ -6,14 +6,14 @@ resolver = "3"
 [workspace.dependencies]
 gpui = { git = "https://github.com/theoparis/gpui", rev = "16dce0b1ea4dd2328a11deb06196217edac3b2a2", default-features = false }
 hng-android-platform = { path = "platform" }
-hng-core = { git = "https://github.com/avias8/harmony-ng", rev = "e6676485948fa13d0c79312429eb21b8df7e4fdc", features = ["stock-export-preview", "remote-update-only"] }
+hng-core = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66", features = ["stock-export-preview", "remote-update-only"] }
 hng-desktop = { path = "desktop" }
 ureq = { version = "3.6", default-features = false, features = ["json", "rustls-no-provider", "rustls-webpki-roots"] }
 
 
 [package]
 name = "hng-quest"
-version = "0.61.0"
+version = "0.64.1"
 edition = "2024"
 publish = false
 
@@ -25,10 +25,11 @@ smoke = []
 runtime-403 = ["suite", "hng-android-platform/runtime-403"]
 lab = ["suite", "hng-setup/lab", "hng-companion/lab", "hng-android-platform/lab"]
 suite = ["dep:hng-android-platform", "dep:hng-desktop", "dep:hng-setup", "dep:hng-companion"]
+companion-lab = ["companion-only", "hng-companion/lab", "hng-android-platform/lab"]
 companion-only = ["dep:hng-android-platform", "dep:hng-desktop", "dep:hng-companion", "hng-companion/companion-only"]
 
 [dependencies]
-hng-plugins = { git = "https://github.com/avias8/harmony-ng", rev = "e6676485948fa13d0c79312429eb21b8df7e4fdc" }
+hng-plugins = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", default-features = false }
@@ -43,7 +44,7 @@ gpui_platform = { git = "https://github.com/theoparis/gpui", rev = "16dce0b1ea4d
 gpui_platform_android = { git = "https://github.com/theoparis/gpui", rev = "16dce0b1ea4dd2328a11deb06196217edac3b2a2", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
-hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "e6676485948fa13d0c79312429eb21b8df7e4fdc" }
+hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66" }
 hng-input-editor = { path = "../input-editor" }
 log = "0.4"
 async-channel = "2"

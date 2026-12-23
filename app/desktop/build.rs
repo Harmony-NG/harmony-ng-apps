@@ -3,24 +3,62 @@
 include!("../apple_library_build.rs");
 fn main() {
     let version = env!("CARGO_PKG_VERSION");
-    println!(
-        "cargo:rustc-env=HNG_SETUP_DISPLAY_VERSION={}",
-        version.strip_suffix(".0").unwrap_or(version)
-    );
+    let label = version.strip_suffix(".0").unwrap_or(version);
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let has_owner_setup = std::env::var_os("CARGO_FEATURE_OWNER_SETUP").is_some();
+    let has_unified_setup = std::env::var_os("CARGO_FEATURE_UNIFIED_SETUP").is_some();
+    let display = if matches!(os.as_str(), "windows" | "macos" | "linux")
+        && (has_owner_setup || has_unified_setup)
+    {
+        // The packaging script uses the same build counter for all desktop platforms.
+        let number = include_str!("macos/Info.plist")
+            .split_once("<key>CFBundleVersion</key>")
+            .and_then(|(_, s)| s.trim_start().strip_prefix("<string>"))
+            .and_then(|s| s.split_once("</string>"))
+            .and_then(|(n, _)| n.parse::<u32>().ok())
+            .expect("Setup build number");
+        format!("{label}  /  Build {number}")
+    } else {
+        label.to_owned()
+    };
+    println!("cargo:rustc-env=HNG_SETUP_DISPLAY_VERSION={display}");
     let target = std::env::var("TARGET").unwrap_or_default();
     if target.ends_with("apple-darwin") {
         device_library(&target);
     }
     // Use the checked-in handset artwork for Linux development. Distribution
     // builds retain explicit photo staging until redistribution is cleared.
-    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     // Full builds with platform support for selecting and tracking both SSH files.
     println!("cargo:rustc-check-cfg=cfg(desktop_owner)");
     if matches!(os.as_str(), "windows" | "macos" | "linux")
-        && std::env::var_os("CARGO_FEATURE_OWNER_SETUP").is_some()
+        && (has_owner_setup || has_unified_setup)
         && std::env::var_os("CARGO_FEATURE_UPGRADE_ONLY").is_none()
     {
         println!("cargo:rustc-cfg=desktop_owner");
+    }
+    // The Windows driver for the touchscreen remotes, when its files are placed here (docs/NATIVE_APPS.md).
+    println!("cargo:rustc-check-cfg=cfg(rndis_driver)");
+    println!("cargo:rerun-if-changed=../../support/core/rndis");
+    let driver = std::path::Path::new("../../support/core/rndis");
+    if ["rndis.inf", "RNDIS.cat"].iter().all(|name| driver.join(name).is_file()) {
+        println!("cargo:rustc-cfg=rndis_driver");
+    }
+    // Factory first-install provisioning inside the shared desktop foundation.
+    println!("cargo:rustc-check-cfg=cfg(factory_install)");
+    if matches!(os.as_str(), "windows" | "macos" | "linux")
+        && has_unified_setup
+        && !has_owner_setup
+        && std::env::var_os("CARGO_FEATURE_UPGRADE_ONLY").is_none()
+    {
+        println!("cargo:rustc-cfg=factory_install");
+    }
+    // Full builds: an owner key can be chosen per Hub or remote (owner_pick.rs).
+    println!("cargo:rustc-check-cfg=cfg(desktop_pick)");
+    if matches!(os.as_str(), "windows" | "macos" | "linux")
+        && !has_owner_setup
+        && !has_unified_setup
+    {
+        println!("cargo:rustc-cfg=desktop_pick");
     }
     let local_linux = os == "linux" && std::env::var("PROFILE").as_deref() == Ok("debug");
     if (os == "macos" || local_linux) && std::env::var_os("HNG_REMOTE_PHOTOS").is_none() {
