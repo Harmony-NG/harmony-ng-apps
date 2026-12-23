@@ -1688,10 +1688,19 @@ fn roll_back(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ran, S
         },
     )
     .map_err(|e| rollback_stop(&e))?;
-    Ok(Ran::done(match &done.kernel {
-        Some(kernel) => format!("Logitech firmware, kernel {kernel}"),
-        None => "written; the Hub restarted".to_owned(),
-    }))
+    Ok(rolled_back(done.kernel.as_deref()))
+}
+
+/// Without a kernel version the Hub stopped answering: the core cannot tell a finished write
+/// from one that still runs, so neither may the screen.
+fn rolled_back(kernel: Option<&str>) -> Ran {
+    match kernel {
+        Some(kernel) => Ran::done(format!("Logitech firmware, kernel {kernel}")),
+        None => Ran {
+            unconfirmed: true,
+            ..Ran::done("not confirmed: keep the power on")
+        },
+    }
 }
 
 fn rollback_stop(error: &RollbackError) -> Stop {
@@ -2157,6 +2166,16 @@ mod tests {
         assert_eq!(date_label("20260105-090000"), "5 Jan 2026, 09:00 UTC");
         assert_eq!(date_label("garbage"), "garbage");
         assert_eq!(date_label("20261310_194844"), "20261310_194844");
+    }
+
+    #[test]
+    fn a_rollback_without_an_answer_is_not_confirmed() {
+        let done = rolled_back(Some("2.6.31"));
+        assert!(!done.unconfirmed);
+        assert_eq!(done.summary, "Logitech firmware, kernel 2.6.31");
+        let silent = rolled_back(None);
+        assert!(silent.unconfirmed);
+        assert!(silent.summary.contains("keep the power on"));
     }
 
     #[test]
