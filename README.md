@@ -2,6 +2,12 @@
 
 Official client apps for [Harmony-NG](https://github.com/Harmony-NG/harmony-ng), the open firmware for Logitech Harmony Hubs and remotes.
 
+> [!WARNING]
+> **These are not official releases yet.** Setup installs firmware from the avias8 fork, not the
+> official firmware. After that, the Hub only accepts updates signed with the fork's key, so official
+> updates stop. Setup offers this on Hubs that run the official 4.x firmware too.
+> [What is still to do](docs/NATIVE_APPS.md#still-to-do) before a release.
+
 This repository holds the apps built with [GPUI](https://gpui.rs/) and SwiftUI:
 
 - iPhone and iPad
@@ -11,6 +17,8 @@ This repository holds the apps built with [GPUI](https://gpui.rs/) and SwiftUI:
 - Pebble
 
 It is one of the two official app projects agreed in [discussion #314](https://github.com/Harmony-NG/harmony-ng/discussions/314). The other one, the Svelte and Tauri app, has its own repository: [harmony-ng-tauri](https://github.com/Harmony-NG/harmony-ng-tauri). Both get an equal place in the main README, and users pick the one that suits them.
+
+[Native apps](docs/NATIVE_APPS.md) says where each app is, how to check it and what is still to do.
 
 ## Maintainers
 
@@ -41,4 +49,13 @@ These are the shared rules from [discussion #314](https://github.com/Harmony-NG/
 
 ## License
 
-[MIT](LICENSE). Logitech, Harmony, and related marks are trademarks of Logitech Europe S.A. Harmony-NG is an independent community project, not affiliated with or endorsed by Logitech.
+[MIT](LICENSE). The text fields in [app/gpui-ios/src/text_input.rs](app/gpui-ios/src/text_input.rs)
+and [app/desktop/src/text_field.rs](app/desktop/src/text_field.rs) are changed copies of a GPUI
+example by Zed Industries, under [Apache-2.0](LICENSES/Apache-2.0.txt).
+
+The Windows RNDIS driver package in [support/core/rndis](support/core/rndis) (`rndis.inf` and
+`RNDIS.cat`) is a third-party / Microsoft WHQL-signed artifact (Acer/FIH INF referencing built-in
+Windows `usb8023.sys` and `rndismp.sys`, no `.sys` binaries included). It is **not** covered by
+the MIT or Apache-2.0 licenses; see [support/core/rndis/README.md](support/core/rndis/README.md).
+
+Logitech, Harmony, and related marks are trademarks of Logitech Europe S.A. Harmony-NG is an independent community project, not affiliated with or endorsed by Logitech.

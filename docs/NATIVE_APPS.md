@@ -1,0 +1,61 @@
+# Native apps
+
+Copied from commit `a7e9769d` of avias8/harmony-ng (23 December 2026), with the Watch and Vision Pro
+fixes from its commit `709a5c9f`. The earlier history is in that repository.
+
+These are not official releases yet, and there are no official downloads.
+
+| App | Folder |
+| --- | --- |
+| Setup and Companion for Windows, macOS and Linux | [app/desktop](../app/desktop) |
+| iPhone and iPad, with the Watch app | [app/gpui-ios](../app/gpui-ios), [app/watchos](../app/watchos) |
+| macOS menu bar, Apple TV, Vision Pro | [app/macos-companion](../app/macos-companion), [app/tvos](../app/tvos), [app/visionos](../app/visionos) |
+| Android and Quest | [app/gpui-android](../app/gpui-android) |
+| Shared code | [app/apple-shared](../app/apple-shared), [app/device-library](../app/device-library), [app/input-editor](../app/input-editor) |
+
+## The core
+
+The Rust apps use `hng-core`, `hng-plugins`, `hng-remotes` and `hng-hub-account` from the same fork
+commit, `a7e9769d`, pinned in every `Cargo.toml`. No firmware step is implemented here.
+[support/core/source.json](../support/core/source.json) lists the few files copied from the core and
+their Git blob IDs. To move the pin, change every manifest and lockfile together, copy those files
+again and run the checks.
+
+Some guides, workflows and download pages that the app READMEs name are not in this repository yet.
+They are named without a link.
+
+## Still to do
+
+- **Core:** only `hng-core` is in the official core repository. The other three packages have to go
+  there, and the pin then moves to a tagged version of it.
+- **Downloads:** firmware and plugins still come from the fork, checked with the fork's keys. They
+  have to come from the official repositories.
+- **Pictures:** the Harmony pictures are [stand-ins](../app/gpui-ios/README.md#product-images) until
+  licensed ones are available.
+- **Windows driver:** `support/core/rndis` includes `rndis.inf` (Acer/FIH) and `RNDIS.cat`
+  (Microsoft WHQL-signed, no `.sys` binaries) as a third-party artifact excluded from MIT and
+  Apache-2.0, matching the core repository, so Windows 10/11 Setup works out of the box. See
+  [support/core/rndis/README.md](../support/core/rndis/README.md).
+- **Automation:** there are no build or release workflows here yet.
+
+## Checks
+
+Python 3.11 or newer with `cryptography`, and Rust 1.100.0:
+
+```sh
+python3 tests/test_repository.py
+python3 app/desktop/scripts/test_package_setup.py
+python3 app/desktop/scripts/test_windows_release.py
+cargo test --locked --manifest-path app/input-editor/Cargo.toml
+cargo test --locked --manifest-path app/desktop/Cargo.toml --features companion --bins
+cargo test --locked --manifest-path app/gpui-android/Cargo.toml
+cargo test --locked --manifest-path app/gpui-android/Cargo.toml -p hng-handset
+```
+
+Two known problems:
+
+- On a Mac, `app/gpui-android/tests/companion.rs` does not compile yet.
+- `pins_match_the_desktop_release` in `hng-handset` fails. The desktop Setup now has touchscreen
+  firmware 4.1.2, and the Android app still expects 4.0.2 until its files are reviewed.
+
+On an Apple silicon Mac, `scripts/check-mac.sh` also builds and tests the Apple apps without signing.

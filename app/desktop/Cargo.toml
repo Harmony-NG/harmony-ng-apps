@@ -1,0 +1,85 @@
+[package]
+name = "hng-desktop"
+version = "0.64.1"
+edition = "2021"
+license = "MIT"
+description = "Harmony-NG Setup and Companion desktop apps (GPUI)"
+default-run = "harmony-ng-setup"
+publish = false
+
+# its own workspace: see the exclude in ../Cargo.toml
+[workspace]
+
+[[bin]]
+name = "harmony-ng-setup"
+path = "src/main.rs"
+
+[[bin]]
+name = "harmony-ng-companion"
+path = "src/companion/main.rs"
+required-features = ["companion"]
+
+[features]
+companion = ["dep:tungstenite"]
+upgrade-only = ["hng-core/remote-update-only"]
+# Existing Hub management and owner-authorized updates only, without a USB handset updater.
+existing-hub = ["upgrade-only"]
+# Windows, macOS and Linux USB setup for stock firmware with existing owner access, plus upgrades.
+owner-setup = ["hng-core/remote-update-only"]
+# Unified Windows, macOS and Linux Setup: shared desktop foundation (USB+LAN dedup,
+# direct USB upgrades, USB trust receipts, Matter guide) plus factory first-install
+# for standard Logitech Hubs and touchscreen remotes.
+unified-setup = []
+
+[dependencies]
+tempfile = "3"
+sha2 = "0.10"
+gpui = "0.3"
+gpui_platform = "0.3"
+unicode-segmentation = "1.14"
+hng-core = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66", features = ["stock-export-preview"] }
+# the simulated Hub's status objects (already in the build through hng-core)
+serde_json = "1"
+zeroize = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"], optional = true }
+
+[build-dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+# In-memory window and clipboard only. No desktop input, Hub or vault.
+gpui = { version = "0.3", features = ["test-support"] }
+
+# Renders screens without a window, for `screens` (src/screens.rs).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform = { version = "0.3", features = ["font-kit", "test-support"] }
+gpui_platform_apple = "0.3"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
+# The Wi-Fi step's list of nearby networks (src/wifi_scan.rs): the WLAN API. Already in the
+# build through GPUI; only the feature is new.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_WiFi", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming", "Win32_UI_WindowsAndMessaging"] }
+
+# App Translocation (src/macos.rs): the Security framework takes and gives CFURLs.
+[target.'cfg(target_os = "macos")'.dependencies]
+hng-input-editor = { path = "../input-editor" }
+hng-apple-passwords = { path = "../apple-passwords" }
+core-foundation = "0.10"
+security-framework = "3.7"
+gpui_platform = { version = "0.3", features = ["font-kit"] }
+
+# Both Linux window systems are opt-in in GPUI 0.3. Without them it starts headless.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+# Same Linux async runtime and keyring already used by GPUI.
+oo7 = { version = "0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
+smol = "2"
