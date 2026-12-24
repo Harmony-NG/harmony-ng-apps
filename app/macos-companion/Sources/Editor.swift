@@ -367,6 +367,7 @@ struct Steps: View {
 /// Seconds, stored at every key press. The text is only tidied once editing ends, so “0.5” can be typed.
 private struct TimeField: View {
   @Environment(\.interfaceScale) private var scale
+  @Environment(\.locale) private var locale
   let label: String
   let ms: Int
   /// A wait can’t be nothing, so an empty field goes back to what it was.
@@ -390,6 +391,6 @@ private struct TimeField: View {
       .onSubmit { text = shown }
   }
   private var shown: String {
-    ms == 0 ? "" : (Double(ms) / 1000).formatted(.number.grouping(.never).precision(.fractionLength(0...3)))
+    ms == 0 ? "" : (Double(ms) / 1000).formatted(.number.grouping(.never).precision(.fractionLength(0...3)).locale(locale))
   }
 }

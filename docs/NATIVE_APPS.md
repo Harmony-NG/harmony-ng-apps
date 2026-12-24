@@ -52,10 +52,8 @@ cargo test --locked --manifest-path app/gpui-android/Cargo.toml
 cargo test --locked --manifest-path app/gpui-android/Cargo.toml -p hng-handset
 ```
 
-Two known problems:
+One known problem: `pins_match_the_desktop_release` in `hng-handset` fails. The desktop Setup now has
+touchscreen firmware 4.1.2, and the Android app still expects 4.0.2 until its files are reviewed.
 
-- On a Mac, `app/gpui-android/tests/companion.rs` does not compile yet.
-- `pins_match_the_desktop_release` in `hng-handset` fails. The desktop Setup now has touchscreen
-  firmware 4.1.2, and the Android app still expects 4.0.2 until its files are reviewed.
-
-On an Apple silicon Mac, `scripts/check-mac.sh` also builds and tests the Apple apps without signing.
+On an Apple silicon Mac, `scripts/check-mac.sh` also builds the Apple apps without signing and runs
+their tests that need no simulator.
