@@ -20,6 +20,7 @@ ureq.workspace = true
 hng-input-editor = { path = "../../input-editor" }
 hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66" }
 hng-plugins = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66" }
+hng-hub-account = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66" }
 hng-desktop.workspace = true
 hng-core.workspace = true
 anyhow = "1"
@@ -32,6 +33,7 @@ log = "0.4"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 zeroize = "1"
 unicode-segmentation = "1"
-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }

@@ -64,6 +64,14 @@ pub fn saved_hubs() -> Vec<SavedHub> {
     }
 }
 
+/// The Hub that proved itself at `origin`.
+pub fn saved_unit(origin: &str) -> Option<String> {
+    saved_hubs()
+        .into_iter()
+        .find(|h| h.origin == origin)
+        .and_then(|h| h.unit)
+}
+
 fn write_hubs(list: &[SavedHub]) {
     let Some(dir) = data_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
@@ -232,10 +240,15 @@ pub fn factory_id(id: &str) -> bool {
 }
 
 /// Ties `origin` to the Hub that proved it is `unit`. The same Hub saved at another address has
-/// moved there: that entry goes, and its name stays with the Hub when the new entry has none.
+/// moved there: that entry goes, and its name stays with the Hub when the new entry has none. The
+/// sign-in of a Hub this one replaced goes too.
 pub fn bind(origin: &str, unit: &str) {
+    let replaced = saved_unit(origin);
     let (list, moved) = bound(saved_hubs(), origin, unit);
     write_hubs(&list);
+    if let Some(old) = replaced {
+        drop_grant(&list, &old);
+    }
     for old in moved {
         delete_login(&old.origin);
         if saved_hub().as_deref() == Some(old.origin.as_str()) {
@@ -264,21 +277,22 @@ fn bound(list: Vec<SavedHub>, origin: &str, unit: &str) -> (Vec<SavedHub>, Vec<S
 /// sign-in is kept while another entry still points at it.
 pub fn remove_hub(origin: &str) {
     let Ok(_guard) = GRANTS.lock() else { return };
-    let list = saved_hubs();
-    let unit = list
-        .iter()
-        .find(|h| h.origin == origin)
-        .and_then(|h| h.unit.clone());
-    let rest = without_hub(list, origin);
-    if let Some(unit) = unit
-        && !rest.iter().any(|h| h.unit.as_ref() == Some(&unit))
-    {
-        delete_login(&format!("unit:{unit}"));
+    let unit = saved_unit(origin);
+    let rest = without_hub(saved_hubs(), origin);
+    if let Some(unit) = unit {
+        drop_grant(&rest, &unit);
     }
     delete_login(origin);
     write_hubs(&rest);
     if saved_hub().as_deref() == Some(origin) {
         save_hub(None);
+    }
+}
+
+/// Deletes the sign-in of `unit` unless a Hub in `list` still has it.
+fn drop_grant(list: &[SavedHub], unit: &str) {
+    if !list.iter().any(|h| h.unit.as_deref() == Some(unit)) {
+        delete_login(&format!("unit:{unit}"));
     }
 }
 
@@ -406,16 +420,9 @@ pub fn forget_login(origin: &str) -> bool {
 }
 
 fn forget_unlocked(origin: &str) -> bool {
-    let mut list = saved_hubs();
-    if let Some(entry) = list.iter_mut().find(|h| h.origin == origin)
-        && let Some(unit) = entry.unit.take()
-    {
-        if !delete_login(&format!("unit:{unit}")) {
-            return false;
-        }
-        write_hubs(&list);
-    }
-    delete_login(origin)
+    // The entry keeps its unit: the next sign-in there still checks for the same Hub.
+    saved_unit(origin).is_none_or(|unit| delete_login(&format!("unit:{unit}")))
+        && delete_login(origin)
 }
 
 /// May display the system Face ID / passcode prompt. Call off the UI thread.

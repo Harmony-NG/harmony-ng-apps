@@ -15,6 +15,9 @@ One Rust code base handles the Hub picker, setup and remote controls on both sys
   into Keychain. On iOS, unlocking it requires Face ID, Touch ID or the device passcode.
   Cancelling unlock offers password sign-in. Switching Hubs ends the local session.
   Sign-out warns if local removal fails or the Hub does not confirm the request.
+- **Same Hub:** before a password goes to a saved address, the app asks over mDNS which Hub is
+  there (`src/peer.rs`). If it is another one, or gives no answer, the app says so and sends the
+  password only after a second, explicit choice. An `https://` address relies on its certificate.
 - **Manual selection test build** uses Cargo feature `manual-hub-selection`. Bonjour still runs.
   Saved addresses get no automatic health checks. Password sign-in on the picker is temporary
   only. Selecting a Hub can still unlock an existing saved login for that address.

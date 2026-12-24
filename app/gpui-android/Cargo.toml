@@ -45,11 +45,14 @@ gpui_platform_android = { git = "https://github.com/theoparis/gpui", rev = "16dc
 
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
 hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66" }
+hng-hub-account = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66" }
 hng-input-editor = { path = "../input-editor" }
 log = "0.4"
 async-channel = "2"
-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-ureq = { version = "3.6", default-features = false, features = ["json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.10"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+ureq = { version = "3.6", default-features = false, features = ["json", "rustls-no-provider", "rustls-webpki-roots"] }
 
 [profile.dev]
 debug = 0
