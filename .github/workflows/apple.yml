@@ -1,0 +1,54 @@
+name: Apple apps
+
+on:
+  pull_request:
+    paths: &paths
+      - app/AppleAutoFill.entitlements
+      - app/apple-shared/**
+      - app/device-library/**
+      - app/gpui-ios/assets/products/**
+      - app/macos-companion/**
+      - app/tvos/**
+      - app/visionos/**
+      - app/watchos/**
+      - '!**/*.md'
+      - .github/workflows/apple.yml
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  packages:
+    name: Swift packages
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 app/watchos/Tests/test_release.py
+      - run: swift test --package-path app/apple-shared
+      - run: swift test --package-path app/device-library
+      - run: swift test --package-path app/visionos
+      - run: swift test --package-path app/macos-companion
+
+  build:
+    name: Unsigned TV, Vision and Watch builds
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      XCODEBUILD: xcodebuild -quiet -configuration Release CODE_SIGNING_ALLOWED=NO
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: $XCODEBUILD -project app/tvos/HarmonyTV.xcodeproj -scheme HarmonyTV -destination generic/platform=tvOS build
+      - run: $XCODEBUILD -project app/visionos/HarmonyVision.xcodeproj -scheme HarmonyVision -destination generic/platform=visionOS build
+      - run: $XCODEBUILD -project app/watchos/HarmonyWatch.xcodeproj -scheme HarmonyWatch -destination generic/platform=watchOS build

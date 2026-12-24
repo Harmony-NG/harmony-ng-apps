@@ -1,0 +1,60 @@
+name: Desktop
+
+on:
+  pull_request:
+    paths: &paths
+      - app/*.rs
+      - app/apple-passwords/**
+      - app/desktop/**
+      - app/device-library/**
+      - app/gpui-android/desktop/**
+      - app/gpui-android/setup/**
+      - app/gpui-ios/LibraryBridge.swift
+      - app/gpui-ios/assets/products/**
+      - app/hub-account/**
+      - app/input-editor/**
+      - support/core/**
+      - tests/fixtures/**
+      - '!**/*.md'
+      - .github/workflows/desktop.yml
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  test:
+    name: Test on ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: macOS, os: xcode-27 }
+          - { name: Windows, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked --no-fail-fast --manifest-path app/desktop/Cargo.toml --features companion --bins
