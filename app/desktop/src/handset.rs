@@ -2136,7 +2136,8 @@ const CHANGED_FILE: i32 = 3;
 /// Every program of this user can write to `source`, also while Windows asks for permission. So
 /// the elevated side gets the checksums on its command line, reads each file once, compares it,
 /// and runs only its own copies in Program Files. Its result and log stay there as well: written
-/// to a folder of the user, a link could send them elsewhere. The next run removes them.
+/// to a folder of the user, a link could send them elsewhere. The next run removes them. The
+/// script's `Add-Type` compiles in the temporary folder, so that is the new folder too.
 #[cfg(any(all(windows, rndis_driver), test))]
 fn elevated_install(source: &str, stamp: &str, files: &[(&str, &[u8])]) -> String {
     // PowerShell also ends a quoted string at the typographic quotes
@@ -2170,6 +2171,7 @@ fn elevated_install(source: &str, stamp: &str, files: &[(&str, &[u8])]) -> Strin
          if([BitConverter]::ToString($h.ComputeHash($b)).Replace('-','') -ne $f[1]){{exit {CHANGED_FILE}}}; \
          $t=$o+'\\'+$f[0]; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($t)); \
          [IO.File]::WriteAllBytes($t,$b)}}; \
+         $env:TEMP=$o; $env:TMP=$o; \
          & ($o+'\\setup_remote_driver.ps1') -NonInteractive -ResultFile ($o+'\\result.txt') \
          -LogFile ($o+'\\install.log'); exit $LASTEXITCODE",
         quoted(source)
@@ -2503,6 +2505,8 @@ mod tests {
         let at = |text: &str| cmd.find(text).unwrap();
         assert!(at("ComputeHash") < at("WriteAllBytes"));
         assert!(at("WriteAllBytes") < at("& ("));
+        // the script compiles C# in the temporary folder: not in the user's
+        assert!(at("$env:TEMP=$o; $env:TMP=$o;") < at("& ("));
     }
 
     #[test]

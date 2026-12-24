@@ -1644,21 +1644,26 @@ fn restore_bluetooth(target: &Target, progress: &mut dyn FnMut(String)) -> Resul
 }
 
 /// The rescue tool writes the Hub's flash, so it must be the one this Setup was built with. Only
-/// this file is checked: a fault in the others must not block the way back.
-fn check_rescue_tool(tool: &Path, manifest: &str) -> Result<(), Stop> {
+/// this file is checked: a fault in the others must not block the way back. Returns a private
+/// copy of what was checked, because the rollback reads the file again.
+fn check_rescue_tool(tool: &Path, manifest: &str) -> Result<tempfile::NamedTempFile, Stop> {
     let pins: std::collections::BTreeMap<String, String> =
         serde_json::from_str(manifest).map_err(|e| install::files_stop(e.to_string()))?;
-    let found = std::fs::read(tool)
-        .map(|data| hng_core::remote::identity::sha256_hex(&data))
+    let data = std::fs::read(tool)
         .map_err(|e| install::files_stop(format!("Could not read {}: {e}", tool.display())))?;
-    if pins.get("kernel6/static/hub_util") == Some(&found) {
-        Ok(())
-    } else {
-        Err(install::files_stop(format!(
+    let found = hng_core::remote::identity::sha256_hex(&data);
+    if pins.get("kernel6/static/hub_util") != Some(&found) {
+        return Err(install::files_stop(format!(
             "{} is not the file this Setup came with. Nothing was written to the Hub",
             tool.display()
-        )))
+        )));
     }
+    tempfile::NamedTempFile::new()
+        .and_then(|mut copy| {
+            std::io::Write::write_all(&mut copy, &data)?;
+            Ok(copy)
+        })
+        .map_err(|e| install::files_stop(format!("Could not copy the rescue tool: {e}")))
 }
 
 /// The partitions the switch saved, written back by the Hub's rescue tool; then the wait for
@@ -1672,8 +1677,9 @@ fn roll_back(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ran, S
     if Some(unit) != target.unit || UnitId::from_backup(dir) != Some(unit) {
         return Err(install::identity_stop());
     }
-    let request = rollback::RollbackRequest::new(dir, &setup.folder, false);
-    check_rescue_tool(&request.hub_util, install::bundle_manifest())?;
+    let mut request = rollback::RollbackRequest::new(dir, &setup.folder, false);
+    let tool = check_rescue_tool(&request.hub_util, install::bundle_manifest())?;
+    request.hub_util = tool.path().to_owned();
     let host = install::host_at(&target.address)?;
     let mut last = None;
     let done = rollback::rollback(
@@ -2197,10 +2203,12 @@ mod tests {
         );
         assert!(check_rescue_tool(&tool, &manifest).is_err());
         std::fs::write(&tool, b"tool").unwrap();
-        assert!(check_rescue_tool(&tool, &manifest).is_ok());
+        let copy = check_rescue_tool(&tool, &manifest).unwrap();
         assert!(check_rescue_tool(&tool, "{}").is_err());
         std::fs::write(&tool, b"tooL").unwrap();
         assert!(check_rescue_tool(&tool, &manifest).is_err());
+        // a change after the check does not reach the Hub
+        assert_eq!(std::fs::read(copy.path()).unwrap(), b"tool");
         // every Setup must pin it, or no rollback could start
         assert!(install::bundle_manifest().contains("\"kernel6/static/hub_util\""));
     }
