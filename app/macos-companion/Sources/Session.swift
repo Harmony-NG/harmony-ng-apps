@@ -43,6 +43,8 @@ enum Action {
   @ObservationIgnored private var grant: HubAccess?
   private var usesSavedGrant: Bool { grant != nil }
   var login = false
+  /// Why the last sign-in stopped before it was safe.
+  private(set) var doubt: HubDoubt?
   var recent: [String]
   /// What the remembered Hubs called themselves, by address.
   private(set) var names: [String: String]
@@ -161,7 +163,7 @@ enum Action {
     return shared ? "\(name) (\(host))" : name
   }
   func forget(_ origin: String) {
-    if !ephemeral && ((try? keychain.removeLocal(origin)) == nil || (try? legacy.remove(origin)) == nil) {
+    if !ephemeral && ((try? keychain.forgetLocal(origin)) == nil || (try? legacy.remove(origin)) == nil) {
       message = "Couldn’t remove this session from Keychain."
       return
     }
@@ -209,14 +211,16 @@ enum Action {
       try? await Task.sleep(for: every, tolerance: every / 4)
     }
   }
-  func connect(_ host: String, user: String = "", password: String = "", remember: Bool = false)
-    async
-  {
+  func connect(
+    _ host: String, user: String = "", password: String = "", remember: Bool = false,
+    accepting accepted: HubDoubt? = nil
+  ) async {
     guard !busy, hub == nil else { return }
     didManualLeave = false
     accessGeneration += 1
     busy = true
     message = nil
+    doubt = nil
     defer { busy = false }
     var restored: HubAccess?
     do {
@@ -225,7 +229,8 @@ enum Action {
       if ephemeral && origin != "http://127.0.0.1:\(fixturePort)" { throw HubError.invalidAddress }
       address = origin
       if login {
-        try await client.login(username: user, password: password)
+        let unit = ephemeral ? nil : keychain.savedUnit(origin)
+        try await client.login(username: user, password: password, to: HubPeer(unit: unit, accepting: accepted))
       } else if !ephemeral, let saved = try await keychain.candidate(for: client.origin) {
         restored = saved
         await client.resumeSession(token: saved.token, unitID: saved.unitID)
@@ -233,7 +238,7 @@ enum Action {
       try await reload(client)
       api = client
       grant = restored
-      if let unit = restored?.unitID { keychain.bind(unit, to: origin) }
+      if !ephemeral, let unit = login ? hub?.identity : restored?.unitID { keychain.bind(unit, to: origin) }
       if !ephemeral {
         if login && remember {
           do {
@@ -276,7 +281,10 @@ enum Action {
       }
       if login { message = "Sign-in failed. Check your username and password." }
       login = true
-    } catch { message = HubError.message(for: error) }
+    } catch {
+      if case .doubtful(let found) = error as? HubError { doubt = found }
+      message = HubError.message(for: error)
+    }
   }
   func leave(signOut: Bool = false) {
     guard !busy, draft == nil else { return }

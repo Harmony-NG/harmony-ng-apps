@@ -83,9 +83,9 @@ import Foundation
     }
 
     /// Remove local access first, even when the Hub is offline.
-    func revoke(_ origin: String) async throws -> String? {
+    func revoke(_ origin: String, forget: Bool) async throws -> String? {
         let stored = try keychain.localAccess(origin)
-        try keychain.removeLocal(origin)
+        if forget { try keychain.forgetLocal(origin) } else { try keychain.removeLocal(origin) }
         stopReopening(origin)
         guard let stored else { return nil }
         do {

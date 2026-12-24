@@ -131,7 +131,7 @@ private func fixture(_ address: String = "hub.invalid") throws -> HubClient {
 @Test func sessionLifetime() async throws {
     let client = try fixture()
     await #expect(throws: HubError.unauthorized) { try await client.status() }
-    try await client.login(username: "  alex  ", password: "fixture")
+    try await client.login(username: "  alex  ", password: "fixture", to: HubPeer(unit: nil))
     let hub = try await client.status()
     #expect(!hub.isAdmin && hub.name == "Den")
     try await client.logout()
@@ -202,7 +202,7 @@ private func fixture(_ address: String = "hub.invalid") throws -> HubClient {
     // This fixture normally serves activities even without a bearer.
     await #expect(throws: HubError.unauthorized) { try await client.activities() }
     await #expect(throws: HubError.unauthorized) { try await client.eventSocket() }
-    try await client.login(username: "alex", password: "fixture")
+    try await client.login(username: "alex", password: "fixture", to: HubPeer(unit: nil))
     await #expect(throws: HubError.http(403)) { try await client.remotes() }
     #expect(try await client.status().name == "Den")
     #expect(HubError.message(for: URLError(.timedOut)) == HubError.unavailable)
@@ -213,7 +213,7 @@ private func fixture(_ address: String = "hub.invalid") throws -> HubClient {
 @Test func sessionPolicyIsNotAnExpiryClock() async throws {
     for address in ["hub.invalid", "rc.invalid", "open.invalid"] {
         let api = try fixture(address)
-        try await api.login(username: "alex", password: "fixture")
+        try await api.login(username: "alex", password: "fixture", to: HubPeer(unit: nil))
         #expect(await api.issuedLifetimeSeconds == 86400)
         if address == "open.invalid" {
             await #expect(throws: HubError.self) { try await api.status() }

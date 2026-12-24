@@ -118,6 +118,8 @@ final class Session {
     var needsLogin = false
     var address = ""
     var saved: [String]
+    /// Why the last sign-in stopped before it was safe.
+    private(set) var doubt: HubDoubt?
     private(set) var hasLogin = false
     private(set) var remembered = false
     private var attemptedResume = false
@@ -173,8 +175,10 @@ final class Session {
 
     private var accessGeneration = 0
     func connect(_ input: String, username: String? = nil, password: String = "",
-                 remember: Bool = false, automatic: Bool = false, fixture: Bool = false) async {
+                 remember: Bool = false, accepting accepted: HubDoubt? = nil,
+                 automatic: Bool = false, fixture: Bool = false) async {
         guard !busy, client == nil else { return }
+        doubt = nil
         accessGeneration += 1
         busy = true
         defer { busy = false }
@@ -185,7 +189,8 @@ final class Session {
             let origin = api.origin.absoluteString
             address = origin
             if let username {
-                try await api.login(username: username, password: password)
+                try await api.login(username: username, password: password,
+                                    to: HubPeer(unit: keychain.savedUnit(origin), accepting: accepted))
             } else if !fixture, let access = try await keychain.candidate(for: api.origin) {
                 restoring = true
                 restoredUnit = access.unitID
@@ -208,7 +213,7 @@ final class Session {
                 throw error
             }
 
-            if let restoredUnit { keychain.bind(restoredUnit, to: origin) }
+            if let unit = username == nil ? restoredUnit : info.identity { keychain.bind(unit, to: origin) }
             remembered = restoring
             if username != nil && remember && !fixture {
                 remembered = await rememberAccess(api, isAdmin: info.isAdmin, unit: info.identity)
@@ -243,6 +248,8 @@ final class Session {
             }
             if username != nil { message = "Sign-in failed. Check your username and password." }
             needsLogin = true
+        } catch HubError.doubtful(let found) {
+            doubt = found
         } catch { message = HubError.message(for: error) }
     }
 
@@ -297,7 +304,7 @@ final class Session {
         defer { busy = false }
         do {
             let access = try keychain.localAccess(origin)
-            try keychain.removeLocal(origin)
+            try keychain.forgetLocal(origin)
             saved.removeAll { $0 == origin }
             defaults.set(saved, forKey: "hubs")
             if defaults.string(forKey: "resumeHub") == origin { defaults.removeObject(forKey: "resumeHub") }

@@ -2,6 +2,8 @@ import Foundation
 
 public enum HubError: LocalizedError, Equatable {
     case invalidAddress, unauthorized, http(Int), invalidResponse, rejected(String)
+    /// The device at this address may not be the saved Hub.
+    case doubtful(HubDoubt)
     public static let unavailable = "Hub unavailable. Check your connection and try again."
 
     public static func isUnavailable(_ error: Error) -> Bool {
@@ -30,6 +32,7 @@ public enum HubError: LocalizedError, Equatable {
         case .http(let code): "The Hub returned HTTP \(code)."
         case .invalidResponse: "Unexpected response. Check the Hub address and firmware."
         case .rejected(let reason): reason
+        case .doubtful(let doubt): doubt.warning
         }
     }
 }
@@ -115,18 +118,27 @@ public actor HubClient {
         return json
     }
 
-    public func login(username: String, password: String) async throws {
+    /// The password only goes out once `peer` is satisfied with who is at this address.
+    public func login(username: String, password: String, to peer: HubPeer) async throws {
         let cleanUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard HubLogin.validUsername(cleanUsername) else {
             throw HubError.rejected("Use 1–63 letters, digits or _.@+- for the username.")
         }
+        try await peer.check(origin)
         let result = try await request("auth/token", ["username": cleanUsername, "password": password])
         guard let value = result["access_token"] as? String, !value.isEmpty else { throw HubError.invalidResponse }
         resumeSession(token: value)
         if let lifetime = result["expires_in"] as? Int, lifetime > 0 {
             issuedLifetimeSeconds = lifetime
         }
+        guard peer.isKnown else { return }
+        do { try peer.check(id: await request("status")["hub_id"] as? String) }
+        catch {
+            try? await logout()
+            throw error
+        }
     }
+
     /// Issue a revocable credential using the signed-in account's permissions.
     public func createDeviceToken(name: String, isAdmin: Bool) async throws -> (id: String, token: String) {
         guard token != nil else { throw HubError.unauthorized }
