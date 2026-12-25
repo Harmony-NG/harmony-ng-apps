@@ -60,7 +60,9 @@ import XCTest
     }
 
     private func enter(_ text: String, into field: XCUIElement, _ app: XCUIApplication) {
-        let done = app.buttons["Done"]
+        // The keyboard follows the simulator's language, even when the app is launched in another one.
+        // Its bar holds Cancel, then Done.
+        let done = app.otherElements["TextInputHost"].navigationBars.buttons.element(boundBy: 1)
         field.tap()
         // A cold simulator can drop this tap too. Tapping again only opens the
         // keyboard, so it is safe to repeat while the field is still on screen.
