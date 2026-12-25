@@ -9,8 +9,12 @@ mod discovery;
 mod hub;
 #[path = "../../gpui-ios/src/keypad.rs"]
 mod keypad;
+#[path = "../../gpui-ios/src/links.rs"]
+mod links;
 #[path = "../../gpui-ios/src/live.rs"]
 mod live;
+#[path = "../../gpui-ios/src/peer.rs"]
+mod peer;
 #[path = "../../gpui-ios/src/plugins.rs"]
 mod plugins;
 #[path = "../../gpui-ios/src/profiles.rs"]

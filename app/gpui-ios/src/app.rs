@@ -21,6 +21,7 @@ use crate::hub::{
 };
 use crate::keypad::{Binding, Key, Keymap};
 use crate::live::{self, Event, Live};
+use crate::peer::{Doubt, Peer};
 use crate::press::press;
 use crate::problems::{self, Problem, Problems};
 use crate::sender::Sender;
@@ -176,6 +177,8 @@ pub struct HngApp {
     password_request: Option<Task<()>>,
     login_locked: bool,
     sign_in_error: Option<String>,
+    /// Why the sign-in stopped, and whether it was to remember the login.
+    sign_in_doubt: Option<(Doubt, bool)>,
     // Invalidate delayed login and logout results, including a return to the same Hub.
     access_generation: u64,
     temporary_login: bool,
@@ -429,6 +432,7 @@ impl HngApp {
             password_request: None,
             login_locked: false,
             sign_in_error: None,
+            sign_in_doubt: None,
             access_generation: 0,
             temporary_login: false,
             activities: Vec::new(),
@@ -770,16 +774,21 @@ impl HngApp {
         self.screen = Screen::SignIn;
         self.username.update(cx, |u, cx| u.set_text("admin", cx));
         self.sign_in_error = None;
+        self.sign_in_doubt = None;
         self.password.update(cx, |p, cx| p.set_text("", cx));
         cx.notify();
     }
 
     fn sign_in(&mut self, cx: &mut Context<Self>) {
-        self.submit_login(!cfg!(feature = "manual-hub-selection"), cx);
+        self.submit_login(!cfg!(feature = "manual-hub-selection"), None, cx);
     }
 
-    fn submit_login(&mut self, remember: bool, cx: &mut Context<Self>) {
-        let Some(hub) = self.hub.clone() else { return };
+    fn submit_login(&mut self, remember: bool, accepted: Option<Doubt>, cx: &mut Context<Self>) {
+        let Some(mut hub) = self.hub.clone() else { return };
+        if accepted.is_some() {
+            // Without what the app knew of the Hub before.
+            hub = Hub::new(&hub.origin, None);
+        }
         if self.signing_in || self.screen != Screen::SignIn {
             return;
         }
@@ -801,17 +810,20 @@ impl HngApp {
         #[cfg(target_vendor = "apple")]
         self.password_request.take();
         self.sign_in_error = None;
+        self.sign_in_doubt = None;
         cx.notify();
         let name = hub::token_name(&store::device_name(), &store::today());
-        let previous = self.login.clone();
+        // A Hub that may be another one never gets the old token.
+        let previous = self.login.clone().filter(|_| accepted.is_none());
         self.tasks.push(cx.spawn(async move |this, cx| {
             let attempt = hub.clone();
             let mut result = cx
                 .background_spawn(async move {
+                    let peer = Peer::saved(&attempt.origin, accepted);
                     if remember && !cfg!(target_os = "android") {
-                        attempt.sign_in(&username, &password, &name)
+                        attempt.sign_in(&peer, &username, &password, &name)
                     } else {
-                        attempt.sign_in_once(&username, &password)
+                        attempt.sign_in_once(&peer, &username, &password)
                     }
                 })
                 .await;
@@ -864,6 +876,9 @@ impl HngApp {
                             .detach();
                         }
                         store::remember_hub(&hub.origin, Some(&this.hub_name));
+                        if let Some(unit) = login.as_ref().and_then(|l| l.unit.as_deref()) {
+                            store::bind(&hub.origin, unit);
+                        }
                         this.hub = Some(hub.with_token(login.as_ref().map(|l| l.token.clone())));
                         this.login = login;
                         this.password.update(cx, |p, cx| p.set_text("", cx));
@@ -873,6 +888,9 @@ impl HngApp {
                         this.sign_in_error = Some("Check your username and password.".into())
                     }
                     Err(e) => {
+                        if let HubError::Doubtful(doubt) = e {
+                            this.sign_in_doubt = Some((doubt, remember));
+                        }
                         this.note_problem(
                             &format!("Couldn't sign in: {e}"),
                             format!("POST /api/auth/token\n{e:?}"),

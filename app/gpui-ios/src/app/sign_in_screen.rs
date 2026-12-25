@@ -1,6 +1,7 @@
 //! Shared entry navigation and the selected Hub's password or Keychain sign-in.
 use super::{HngApp, Screen};
 use crate::{
+    peer::Doubt,
     store,
     theme::{self, size},
     ui,
@@ -175,6 +176,22 @@ impl HngApp {
                         .child(ui::error_text(error)),
                 )
             })
+            .when_some(self.sign_in_doubt, |d, (doubt, remember)| {
+                d.child(
+                    ui::button(
+                        "sign-in-anyway",
+                        match doubt {
+                            Doubt::Other => "Sign in to the new Hub",
+                            Doubt::Unknown => "Sign in anyway",
+                        },
+                        ui::Tone::Tonal,
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        window.dismiss_virtual_keyboard();
+                        this.submit_login(remember, Some(doubt), cx);
+                    })),
+                )
+            })
             .child(
                 div()
                     .id("sign-in")
@@ -220,7 +237,7 @@ impl HngApp {
                 ui::button("sign-in-once", "Sign in once", ui::Tone::Tonal).on_click(cx.listener(
                     |this, _: &ClickEvent, window, cx| {
                         window.dismiss_virtual_keyboard();
-                        this.submit_login(false, cx);
+                        this.submit_login(false, None, cx);
                     },
                 )),
             );

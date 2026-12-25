@@ -16,6 +16,7 @@ use hng_remotes::playback::{PlaybackFrame, SleepTimer};
 use serde_json::{Value, json};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::HeaderValue;
+use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
 use crate::hub::{CurrentActivity, DeviceState, Hub, NowPlaying, Progress};
@@ -137,13 +138,10 @@ pub fn follow(hub: &Hub) -> (Live, async_channel::Receiver<Event>) {
     )
 }
 
-/// `http://10.0.0.5:8089` → `ws://10.0.0.5:8089/ws`.
+/// `http://10.0.0.5:8089` → `ws://10.0.0.5:8089/ws`, and `https://` → `wss://`.
 pub fn ws_url(origin: &str) -> String {
-    let rest = origin
-        .trim_end_matches('/')
-        .trim_start_matches("http://")
-        .trim_start_matches("https://");
-    format!("ws://{rest}/ws")
+    let socket = origin.trim_end_matches('/').replacen("http", "ws", 1);
+    format!("{socket}/ws")
 }
 
 /// The thread's side of `Live`.
@@ -214,7 +212,9 @@ enum Failure {
     Other(String),
 }
 
-fn connect(url: &str, token: Option<&str>) -> Result<WebSocket<TcpStream>, Failure> {
+type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+fn connect(url: &str, token: Option<&str>) -> Result<Socket, Failure> {
     let other = |e: &dyn std::fmt::Display| Failure::Other(e.to_string());
     let mut request = url.into_client_request().map_err(|e| other(&e))?;
     if let Some(t) = token {
@@ -222,7 +222,8 @@ fn connect(url: &str, token: Option<&str>) -> Result<WebSocket<TcpStream>, Failu
         request.headers_mut().insert("Authorization", value);
     }
     let host = request.uri().host().unwrap_or_default().to_string();
-    let port = request.uri().port_u16().unwrap_or(80);
+    let usual = if request.uri().scheme_str() == Some("wss") { 443 } else { 80 };
+    let port = request.uri().port_u16().unwrap_or(usual);
     let addr = (host.as_str(), port)
         .to_socket_addrs()
         .map_err(|e| other(&e))?
@@ -234,10 +235,12 @@ fn connect(url: &str, token: Option<&str>) -> Result<WebSocket<TcpStream>, Failu
     stream
         .set_read_timeout(Some(Duration::from_secs(4)))
         .map_err(|e| other(&e))?;
-    match tungstenite::client(request, stream) {
+    let timeouts = stream.try_clone().map_err(|e| other(&e))?;
+    // With `wss://`, the certificate rules of `hub::agent`. It never falls back to `ws://`.
+    match tungstenite::client_tls(request, stream) {
         Ok((ws, _)) => {
             // Use a short timeout for key delivery only after the handshake completes.
-            ws.get_ref()
+            timeouts
                 .set_read_timeout(Some(Duration::from_millis(10)))
                 .map_err(|e| other(&e))?;
             Ok(ws)
@@ -256,7 +259,7 @@ fn connect(url: &str, token: Option<&str>) -> Result<WebSocket<TcpStream>, Failu
     }
 }
 
-fn read(ws: &mut WebSocket<TcpStream>, link: &Link, tx: &async_channel::Sender<Event>) {
+fn read(ws: &mut Socket, link: &Link, tx: &async_channel::Sender<Event>) {
     let stop = &*link.stop;
     let mut last_seen = Instant::now();
     let mut pinged = false;
@@ -453,6 +456,7 @@ mod tests {
     fn urls() {
         assert_eq!(ws_url("http://10.0.0.5:8089"), "ws://10.0.0.5:8089/ws");
         assert_eq!(ws_url("http://hub.local:8089/"), "ws://hub.local:8089/ws");
+        assert_eq!(ws_url("https://hub.local:443/"), "wss://hub.local:443/ws");
     }
 
     #[test]
@@ -497,8 +501,10 @@ mod tests {
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod reconnect {
     use super::*;
-    use crate::hub::KeyAction;
-    use std::io::{BufRead, BufReader};
+    use crate::hub::{HubError, KeyAction};
+    use crate::peer::{Doubt, Peer, tests::peer};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
     use std::process::{Child, Command, Stdio};
 
     struct Fixture(Child);
@@ -538,7 +544,7 @@ mod reconnect {
             .unwrap();
         let port = port.trim().parse::<u16>().unwrap();
         let anon = Hub::new(&format!("http://127.0.0.1:{port}"), None);
-        let login = anon.sign_in("alex", "demo", "fixture").unwrap().unwrap();
+        let login = anon.sign_in(&Peer::default(), "alex", "demo", "fixture").unwrap().unwrap();
         let hub = anon.with_token(Some(login.token));
         (server, anon, hub)
     }
@@ -548,13 +554,13 @@ mod reconnect {
         let (_server, anon, _) = fixture("--lifecycle");
         let control = |mode: &str| anon.get(&format!("/api/test/{mode}")).unwrap();
         let before = control("issued");
-        let session = anon.sign_in_once("alex", "demo").unwrap().unwrap();
+        let session = anon.sign_in_once(&Peer::default(), "alex", "demo").unwrap().unwrap();
         assert_eq!(control("issued"), before);
         assert!(session.token_id.is_none());
         assert_eq!(session.issued_seconds, Some(86400));
         assert_eq!(session.policy.unwrap().session_limit(), "24 h from sign-in");
         control("issue");
-        let personal = anon.sign_in("alex", "demo", "fixture").unwrap().unwrap();
+        let personal = anon.sign_in(&Peer::default(), "alex", "demo", "fixture").unwrap().unwrap();
         assert_eq!(personal.unit.as_deref(), Some("12345678901234-123456"));
         assert!(personal.token_id.is_some());
         assert!(personal.issued_seconds.is_none());
@@ -569,6 +575,72 @@ mod reconnect {
         }
         control("expire");
         assert!(anon.revoke(&session).is_err());
+    }
+
+    #[test]
+    fn a_doubtful_hub_never_gets_the_password() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let hub = Hub::new(&format!("http://{}", listener.local_addr().unwrap()), None);
+        let (tx, requests) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let _ = stream.write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                tx.send(line).unwrap();
+            }
+        });
+        let saved = peer("12345678901234-123456", None);
+        for result in [
+            hub.sign_in(&saved, "alex", "demo", "fixture"),
+            hub.sign_in_once(&saved, "alex", "demo"),
+        ] {
+            assert_eq!(result, Err(HubError::Doubtful(Doubt::Unknown)));
+        }
+        let seen: Vec<_> = requests.try_iter().collect();
+        assert_eq!(seen, ["GET /api/auth/me HTTP/1.1\r\n"; 2]);
+    }
+
+    #[test]
+    fn the_signed_in_hub_must_be_the_one_expected() {
+        let (_server, anon, _) = fixture("--lifecycle");
+        let once = |unit, accepted| anon.sign_in_once(&peer(unit, Some(accepted)), "alex", "demo");
+        let same = once("12345678901234-123456", Doubt::Unknown).unwrap().unwrap();
+        assert_eq!(same.unit.as_deref(), Some("12345678901234-123456"));
+        let replaced = "12345678901234-654321";
+        assert_eq!(
+            once(replaced, Doubt::Unknown),
+            Err(HubError::Doubtful(Doubt::Other))
+        );
+        assert_eq!(once(replaced, Doubt::Other).unwrap().unwrap().unit, same.unit);
+    }
+
+    #[test]
+    fn an_https_hub_gets_no_plain_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("https://{}", listener.local_addr().unwrap());
+        let hub = Hub::new(&origin, Some("fixture".into()));
+        let first_byte = || {
+            let mut byte = [0];
+            listener.accept().unwrap().0.read_exact(&mut byte).unwrap();
+            byte[0]
+        };
+        const TLS_HANDSHAKE: u8 = 0x16;
+        let request = {
+            let hub = hub.clone();
+            thread::spawn(move || hub.me())
+        };
+        assert_eq!(first_byte(), TLS_HANDSHAKE);
+        assert!(matches!(
+            request.join().unwrap(),
+            Err(HubError::Unreachable(_))
+        ));
+        // The second is the retry after a failure.
+        let (_live, _events) = follow(&hub);
+        assert_eq!([first_byte(), first_byte()], [TLS_HANDSHAKE; 2]);
     }
 
     #[test]
@@ -603,7 +675,7 @@ mod reconnect {
         let (_socket, events) = follow(&hub);
         assert!(matches!(receive(&events), Some(Event::Unauthorized)));
         assert!(receive(&events).is_none());
-        let login = hub.sign_in("alex", "demo", "fixture").unwrap().unwrap();
+        let login = hub.sign_in(&Peer::default(), "alex", "demo", "fixture").unwrap().unwrap();
         let fresh = hub.with_token(Some(login.token));
         assert_eq!(fresh.current().unwrap().activity, "3");
         assert!(reader.rejected());
