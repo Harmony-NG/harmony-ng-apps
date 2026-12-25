@@ -87,6 +87,36 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertFalse(signOut.exists)
     }
 
+    func testAnotherHubAsksBeforeThePassword() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-loginFixture", "-resetFixture", "-otherHub"]
+        app.launch()
+        XCTAssertTrue(app.buttons["http://127.0.0.1:18090"].waitForExistence(timeout: 10))
+        remote.press(.select)
+        XCTAssertTrue(app.secureTextFields["Password"].wait(for: \.hasFocus, toEqual: true, timeout: 5))
+        enterPassword("test123", in: app)
+        press("Sign in and remember", in: app)
+        // The fixture gives no identity, neither over mDNS nor after the login.
+        for (button, name) in [("Sign in anyway", "Hub not confirmed"), ("Sign in to the new Hub", "Another Hub")] {
+            XCTAssertTrue(app.buttons[button].waitForExistence(timeout: 8))
+            let screen = XCTAttachment(screenshot: app.screenshot())
+            screen.name = name
+            screen.lifetime = .keepAlways
+            add(screen)
+            press(button, in: app)
+        }
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 8))
+    }
+
+    private func press(_ name: String, in app: XCUIApplication) {
+        let button = app.buttons[name]
+        XCTAssertTrue(button.wait(for: \.isEnabled, toEqual: true, timeout: 3))
+        for _ in 0..<6 where !button.hasFocus { remote.press(.down) }
+        XCTAssertTrue(button.hasFocus)
+        remote.press(.select)
+    }
+
     func testRemoteCanChangeAccountOrLeaveWithoutSaving() {
         continueAfterFailure = false
         let app = XCUIApplication()

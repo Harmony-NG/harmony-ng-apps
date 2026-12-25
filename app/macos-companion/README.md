@@ -50,7 +50,7 @@ A device that uses a plugin has a Plugin Settings button on its page. Only the s
 
 ## Everyday use
 
-Choose a Bonjour result or enter an address. Plain host names use HTTP port 8089. Use a trusted network or a trusted HTTPS endpoint. Sign in with the Hub account when prompted. Choose Remember to save a revocable device token in Keychain for the verified Hub ID. Existing users of the old session store must sign in again. If the Hub cannot supply its ID or issue a device token, use Sign in once.
+Choose a Bonjour result or enter an address. Plain host names use HTTP port 8089. Use a trusted network or a trusted HTTPS endpoint. Sign in with the Hub account when prompted. Choose Remember to save a revocable device token in Keychain for the verified Hub ID. Existing users of the old session store must sign in again. Before a password goes to a saved address, Companion checks which Hub is there. If it is another one, or gives no answer, it says so and sends the password only after a second, explicit choice. An `https://` address relies on its certificate. If the Hub cannot supply its ID or issue a device token, use Sign in once.
 
 After an address change, select the Hub's factory Bonjour hostname or its uniquely resolved IPv4 address with the same scheme and port. If local name resolution fails, you may need to sign in again. Local DNS is a routing check and requires a trusted network. Companion checks the authenticated Hub ID before opening the dashboard. Switching Hubs retains saved access. Sign Out and Forget removes local access and requests revocation for the saved token. Check Hub settings if revocation cannot be confirmed.
 

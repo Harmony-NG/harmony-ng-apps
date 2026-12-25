@@ -37,8 +37,11 @@ struct Root: View {
             let origin = "http://127.0.0.1:18090"
             if ProcessInfo.processInfo.arguments.contains("-resetFixture") {
                 defaults.removePersistentDomain(forName: suite)
-                try? keys.remove(origin)
+                try? keys.forgetLocal(origin)
                 defaults.set([origin], forKey: "hubs")
+            }
+            if ProcessInfo.processInfo.arguments.contains("-otherHub") {
+                keys.bind("12345678901234-123456", to: origin)
             }
             return Session(defaults: defaults, keychain: keys) { address in
                 guard address == origin else { throw HubError.invalidAddress }
@@ -72,6 +75,7 @@ struct PickerScreen: View {
     @Environment(Session.self) var model
     @StateObject private var discovery = HubDiscovery()
     @State private var login = HubLogin()
+    @State private var remember = true
     private enum Field { case username, password, signIn }
     @FocusState private var focus: Field?
     @FocusState private var typing: Bool
@@ -79,12 +83,17 @@ struct PickerScreen: View {
     @Environment(\.resetFocus) private var resetFocus
     @State private var host = ""
 
-    private func signIn(remember: Bool) {
+    private func signIn(remember: Bool, accepting doubt: HubDoubt? = nil) {
         guard login.isComplete, !model.busy else { return }
         let submitted = login
         let address = model.address
-        login.password = ""
-        Task { await model.connect(address, username: submitted.username, password: submitted.password, remember: remember) }
+        self.remember = remember
+        Task {
+            await model.connect(address, username: submitted.username, password: submitted.password,
+                                remember: remember, accepting: doubt)
+            // A doubt leaves the password in place for the button that goes on.
+            if model.doubt == nil { login.password = "" }
+        }
     }
 
     private var addresses: [String] {
@@ -210,12 +219,19 @@ struct PickerScreen: View {
                 Button("Sign in once") { signIn(remember: false) }.disabled(!login.isComplete)
                 Button("Choose another Hub") { login = HubLogin(); model.needsLogin = false }
             }.buttonStyle(ActionButton(wide: true))
-            VStack(alignment: .leading, spacing: 8) {
-                Label("Anyone using this Apple TV can reopen a remembered Hub with your permissions.", systemImage: "person.2.fill")
-                if !model.address.lowercased().hasPrefix("https://") {
-                    Label("This Hub uses unencrypted HTTP. Sign in only on a trusted network.", systemImage: "lock.open.fill")
-                }
-            }.font(.system(size: 24)).foregroundStyle(Look.quiet)
+            if let doubt = model.doubt {
+                Label(doubt.warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                Button(doubt.action) { signIn(remember: remember, accepting: doubt) }
+                    .buttonStyle(ActionButton(wide: true)).disabled(!login.isComplete)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Anyone using this Apple TV can reopen a remembered Hub with your permissions.", systemImage: "person.2.fill")
+                    if !model.address.lowercased().hasPrefix("https://") {
+                        Label("This Hub uses unencrypted HTTP. Sign in only on a trusted network.", systemImage: "lock.open.fill")
+                    }
+                }.font(.system(size: 24)).foregroundStyle(Look.quiet)
+            }
         }
     }
 

@@ -1,3 +1,4 @@
+import AppleHubKit
 import Foundation
 import Testing
 
@@ -46,6 +47,37 @@ private func withStore(_ body: (UserDefaults) async throws -> Void) async throws
     #expect(s.label(for: b) == "Home" && s.names == [b: "Home"])
     let again = Session(ephemeral: false, store: store, service: service)
     #expect(again.recent == [b, c] && again.names == [b: "Home"])
+  }
+}
+
+@MainActor @Test func passwordWaitsForTheSavedHub() async throws {
+  let (server, port) = try startFixture("--lifecycle")
+  defer { server.terminate() }
+  let host = "http://127.0.0.1:\(port)"
+  let unit = "12345678901234-123456"
+  let service = service + "." + UUID().uuidString
+  let keychain = HubKeychain(service: service + ".access")
+  defer { UserDefaults.standard.removeObject(forKey: service + ".access.unitOrigins.v1") }
+  try await withStore { store in
+    keychain.bind("12345678901234-654321", to: host)
+    let s = Session(ephemeral: false, store: store, service: service)
+    defer { s.leave() }
+    s.login = true
+    // The fixture would refuse this password, so a doubt means that it was never sent.
+    await s.connect(host, user: "alex", password: "wrong")
+    #expect(s.doubt == .unknown && s.login && s.hub == nil)
+    #expect(s.message == HubDoubt.unknown.warning)
+    // Another Hub is a new question, even after the login.
+    await s.connect(host, user: "alex", password: "demo", accepting: .unknown)
+    #expect(s.doubt == .other && s.login && s.hub == nil)
+    await s.connect(host, user: "alex", password: "demo", accepting: .other)
+    #expect(s.doubt == nil && !s.login && s.online)
+    #expect(keychain.savedUnit(host) == unit)
+    // A rejected sign-in keeps the id. Forgetting the Hub drops it.
+    s.failure(HubError.unauthorized)
+    #expect(keychain.savedUnit(host) == unit)
+    s.forget(host)
+    #expect(keychain.savedUnit(host) == nil)
   }
 }
 

@@ -27,11 +27,12 @@ struct Connect: View {
   private func same(_ a: String, _ b: String) -> Bool {
     a == b || (try? HubClient(address: a).origin) == (try? HubClient(address: b).origin)
   }
-  func connect(_ host: String) {
+  func connect(_ host: String, accepting doubt: HubDoubt? = nil) {
     guard !s.busy, !s.login || (account.isComplete && HubLogin.validUsername(account.username)) else { return }
     let submitted = account
     Task {
-      await s.connect(host, user: submitted.username, password: submitted.password, remember: remember)
+      await s.connect(
+        host, user: submitted.username, password: submitted.password, remember: remember, accepting: doubt)
       if !s.login { account.password = "" }
     }
   }
@@ -53,6 +54,10 @@ struct Connect: View {
           if s.login { signIn } else { choose }
           if let message = s.message {
             Trouble(message).modifier(HubNotice())
+          }
+          if s.login, let doubt = s.doubt {
+            Button(doubt.action) { connect(s.address, accepting: doubt) }
+              .disabled(!account.isComplete || !HubLogin.validUsername(account.username))
           }
           if !s.address.lowercased().hasPrefix("https://") {
             Label("The connection isn’t encrypted. Use it only on a network you trust.", systemImage: "lock.open")

@@ -21,7 +21,7 @@ import Testing
     let port = String(decoding: pipe.fileHandleForReading.availableData, as: UTF8.self)
     host = "http://127.0.0.1:" + port.trimmingCharacters(in: .whitespacesAndNewlines)
     api = try HubClient(address: host)
-    try await api.login(username: "alex", password: "demo")
+    try await api.login(username: "alex", password: "demo", to: HubPeer(unit: nil))
   }
   deinit { server.terminate() }
   func exchange(_ route: PluginSetupRoute, _ body: Data?) async throws -> Data {

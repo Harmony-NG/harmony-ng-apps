@@ -40,6 +40,8 @@ Administrators use the first paired remote with a screen, falling back to the fi
 
 A remembered login uses a revocable **Harmony-NG · Apple Watch** token with the account’s role. The watch saves it in the local Keychain for the exact scheme, host and port. It never saves your password. Older Hubs may issue only a short-lived session. A network error keeps saved access, while an authentication rejection prompts for a fresh login.
 
+Before a password goes to a saved address, the watch checks which Hub is there. If it is another one, or gives no answer, the watch says so and sends the password only after a second, explicit choice. An `https://` address relies on its certificate.
+
 **Switch Hub** stops automatic reopening and ends a temporary login. Remembered accounts remain available. **Sign out** removes access for the selected Hub so you can use a different account. **Forget** also removes the address. Both ask the Hub to revoke saved access. If the Hub cannot be reached, remove the Apple Watch token in the Hub’s access settings once it is online.
 
 ## Automatic builds
@@ -85,6 +87,7 @@ For a manual preview, start `python3 -B Tests/fixture.py` separately and add the
 | `-fixture -resetFixture -settings` | Show the Hub address, connection, firmware and RAM. |
 | `-fixture -resetFixture -emptyFixture` | Enter `127.0.0.1:18289` on the initial setup screen. |
 | `-loginFixture -resetFixture` | Choose Living Room and use the synthetic account `admin` or `alex` with password `demo`. |
+| `-loginFixture -resetFixture -otherHub` | Sign in where another Hub was saved, to see both warnings. |
 | `-loginFixture` | Relaunch with remembered test access. |
 
 Remove the arguments when finished and stop the server with Control-C before running the automated tests. Fixture modes use isolated preferences and Keychain services and are excluded from device builds. The simulations do not validate real LAN reachability, physical remote hardware or Apple Passwords and Bitwarden suggestions on a paired watch.

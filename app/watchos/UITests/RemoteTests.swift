@@ -316,6 +316,31 @@ import XCTest
         XCTAssertTrue(app.buttons["AutoFill"].waitForExistence(timeout: 6))
     }
 
+    func testAnotherHubAsksBeforeThePassword() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-loginFixture", "-resetFixture", "-otherHub"]
+        app.launch()
+        let recent = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Living Room'")).firstMatch
+        XCTAssertTrue(recent.waitForExistence(timeout: 10))
+        recent.tap()
+        XCTAssertTrue(app.buttons["AutoFill"].waitForExistence(timeout: 6))
+        app.swipeUp()
+        let password = app.secureTextFields.firstMatch
+        XCTAssertTrue(password.waitForExistence(timeout: 4))
+        enter("demo", into: password, app)
+        app.buttons["Sign in & remember"].tap()
+        // The fixture gives no identity, neither over mDNS nor after the login.
+        for name in ["Sign in anyway", "Sign in to the new Hub"] {
+            let button = app.buttons[name]
+            XCTAssertTrue(button.waitForExistence(timeout: 8))
+            for _ in 0..<3 where !button.isHittable { app.swipeUp() }
+            capture(name)
+            button.tap()
+        }
+        XCTAssertTrue(app.buttons["key-Select"].waitForExistence(timeout: 8))
+    }
+
     func testForgetHub() {
         continueAfterFailure = false
         let app = XCUIApplication()
