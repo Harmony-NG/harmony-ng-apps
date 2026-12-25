@@ -1,6 +1,6 @@
 # Harmony-NG apps
 
-Official client apps for [Harmony-NG](https://github.com/iranl/harmony-ng), the open firmware for Logitech Harmony Hubs and remotes.
+Official client apps for [Harmony-NG](https://github.com/Harmony-NG/harmony-ng), the open firmware for Logitech Harmony Hubs and remotes.
 
 > [!WARNING]
 > **These are not official releases yet.** Setup installs firmware from the avias8 fork, not the
@@ -16,7 +16,7 @@ This repository holds the apps built with [GPUI](https://gpui.rs/) and SwiftUI:
 - Android
 - Pebble
 
-It is one of the two official app projects agreed in [discussion #314](https://github.com/iranl/harmony-ng/discussions/314). The other one, the Svelte and Tauri app, has its own repository. Both get an equal place in the main README, and users pick the one that suits them.
+It is one of the two official app projects agreed in [discussion #314](https://github.com/Harmony-NG/harmony-ng/discussions/314). The other one, the Svelte and Tauri app, has its own repository: [harmony-ng-tauri](https://github.com/Harmony-NG/harmony-ng-tauri). Both get an equal place in the main README, and users pick the one that suits them.
 
 [Native apps](docs/NATIVE_APPS.md) says where each app is, how to check it and what is still to do.
 
@@ -29,7 +29,7 @@ They decide together on technology, design and features for this project.
 
 ## How the apps relate to the core
 
-The [core repository](https://github.com/iranl/harmony-ng) holds the firmware, the Hub WebUI and the install and device tools (`hng-core`, `hng`). The apps build on tagged versions of the core and adapt to its APIs.
+The [core repository](https://github.com/Harmony-NG/harmony-ng) holds the firmware, the Hub WebUI and the install and device tools (`hng-core`, `hng`). The apps build on tagged versions of the core and adapt to its APIs.
 
 - Rooting, flashing, backup and restore go through `hng-core`. Safety rules for those steps belong in the core, with their tests; the apps show its result.
 - The apps only offer or link to firmware and plugins from the official Harmony-NG repositories.
@@ -37,7 +37,7 @@ The [core repository](https://github.com/iranl/harmony-ng) holds the firmware, t
 
 ## Ground rules
 
-These are the shared rules from [discussion #314](https://github.com/iranl/harmony-ng/discussions/314) for every official app:
+These are the shared rules from [discussion #314](https://github.com/Harmony-NG/harmony-ng/discussions/314) for every official app:
 
 1. One implementation for risky work: `hng-core`.
 2. Official sources only for firmware and plugins.
