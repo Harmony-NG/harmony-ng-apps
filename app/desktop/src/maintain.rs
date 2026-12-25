@@ -1658,12 +1658,18 @@ fn check_rescue_tool(tool: &Path, manifest: &str) -> Result<tempfile::NamedTempF
             tool.display()
         )));
     }
-    tempfile::NamedTempFile::new()
-        .and_then(|mut copy| {
-            std::io::Write::write_all(&mut copy, &data)?;
-            Ok(copy)
-        })
-        .map_err(|e| install::files_stop(format!("Could not copy the rescue tool: {e}")))
+    // before Android 13, an app gets no temp folder it can write to
+    #[cfg(target_os = "android")]
+    let copy = hng_android_platform::files()
+        .ok_or_else(|| std::io::Error::other("the app has no folder of its own"))
+        .and_then(tempfile::NamedTempFile::new_in);
+    #[cfg(not(target_os = "android"))]
+    let copy = tempfile::NamedTempFile::new();
+    copy.and_then(|mut copy| {
+        std::io::Write::write_all(&mut copy, &data)?;
+        Ok(copy)
+    })
+    .map_err(|e| install::files_stop(format!("Could not copy the rescue tool: {e}")))
 }
 
 /// The partitions the switch saved, written back by the Hub's rescue tool; then the wait for
