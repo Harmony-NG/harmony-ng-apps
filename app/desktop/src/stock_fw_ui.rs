@@ -401,7 +401,8 @@ impl Setup {
         local_file: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        if self.flashing_stock_fw() {
+        // also from a file window left open: the Hub may still be writing the last update
+        if self.stock_fw_unsettled() {
             return;
         }
         let first = if local_file.is_some() {
