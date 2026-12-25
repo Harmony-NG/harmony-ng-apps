@@ -662,7 +662,7 @@ impl Setup {
         if self.lan_backup.is_some() {
             return false;
         }
-        if self.stock_backup.is_some() {
+        if self.stock_backup.is_some() || self.stock_fw_unsettled() {
             return false;
         }
         #[cfg(target_os = "linux")]
@@ -2136,6 +2136,7 @@ impl Setup {
             stop: None,
             installed: None,
             setup: None,
+            unconfirmed: false,
             doing: doing.clone(),
         };
         let backend = self.backend;
@@ -2631,6 +2632,8 @@ struct InstallStep {
     installed: Option<install::Installed>,
     /// What became of the Logitech setup on the Hub.
     setup: Option<install::SetupDone>,
+    /// The Hub stopped answering, so the result is not known (`install::Ran`).
+    unconfirmed: bool,
     /// The running phase's progress, written from its thread; `None` shows its `doing` line.
     doing: Arc<Mutex<Option<String>>>,
 }
