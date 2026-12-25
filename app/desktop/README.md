@@ -281,11 +281,12 @@ checkout, including firmware tampering, simulated installs, a loopback Hub and s
 X11 and Wayland sessions. The build does not access physical USB devices or publish a release.
 
 To build from this source on the target CPU, install the build and test dependencies from
-the workflow. From `app/desktop`, run the following. The script verifies the downloaded runtime
-against its pinned SHA-256 before unpacking `Hub files` and `Remote files`.
+the workflow. The script needs the runtime archive `setup-runtime-v4.0.5.zip` in `app/desktop`. No
+official release has it yet, so a full package can't be built from this repository alone. From
+`app/desktop`, run the following. The script verifies the archive against its pinned SHA-256 before
+unpacking `Hub files` and `Remote files`.
 
 ```sh
-gh release download setup-runtime-v4.0.5 --repo avias8/harmony-ng --pattern setup-runtime-v4.0.5.zip
 python3 -B scripts/windows_release.py photos --folder target/remote-photos
 export HNG_REMOTE_PHOTOS="$PWD/target/remote-photos"
 cargo build --release --features owner-setup,companion --bins --locked

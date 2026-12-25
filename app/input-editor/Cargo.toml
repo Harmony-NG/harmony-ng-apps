@@ -11,7 +11,7 @@ license = "MIT"
 crate-type = ["rlib", "staticlib"]
 
 [dependencies]
-hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66" }
+hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "e2435111e81c526d85ae061bca259e4a7e1883ed" }
 serde_json = "1"
 base64 = "0.22"
 libc = "0.2"
@@ -22,4 +22,4 @@ sha2 = "0.10"
 
 [dependencies.hng-plugins]
 git = "https://github.com/avias8/harmony-ng"
-rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66"
+rev = "e2435111e81c526d85ae061bca259e4a7e1883ed"
