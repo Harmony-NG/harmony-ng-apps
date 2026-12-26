@@ -2390,7 +2390,7 @@ dependencies = [
  "hng-core",
  "hng-desktop",
  "hng-input-editor",
- "hng-plugins",
+ "hng-plugins 0.1.0 (git+https://github.com/avias8/harmony-ng?rev=e2435111e81c526d85ae061bca259e4a7e1883ed)",
  "hng-remotes",
  "image",
  "libc",
@@ -2416,7 +2416,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hidapi",
  "hng-hub-account",
- "hng-plugins",
+ "hng-plugins 0.1.0 (git+https://github.com/avias8/harmony-ng?rev=e2435111e81c526d85ae061bca259e4a7e1883ed)",
  "hng-remotes",
  "libc",
  "lzma-rust2",
@@ -2484,11 +2484,21 @@ name = "hng-input-editor"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "hng-plugins",
+ "hng-plugins 0.1.0 (git+https://github.com/Harmony-NG/harmony-ng?rev=87a52a89ce61753a778b0e6533a1f43ecddb2336)",
  "hng-remotes",
  "libc",
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "hng-plugins"
+version = "0.1.0"
+source = "git+https://github.com/Harmony-NG/harmony-ng?rev=87a52a89ce61753a778b0e6533a1f43ecddb2336#87a52a89ce61753a778b0e6533a1f43ecddb2336"
+dependencies = [
+ "qrcodegen",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2513,7 +2523,7 @@ dependencies = [
  "hng-companion",
  "hng-desktop",
  "hng-input-editor",
- "hng-plugins",
+ "hng-plugins 0.1.0 (git+https://github.com/avias8/harmony-ng?rev=e2435111e81c526d85ae061bca259e4a7e1883ed)",
  "hng-remotes",
  "hng-setup",
  "log",

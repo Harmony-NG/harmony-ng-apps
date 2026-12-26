@@ -2120,7 +2120,7 @@ dependencies = [
 [[package]]
 name = "hng-plugins"
 version = "0.1.0"
-source = "git+https://github.com/avias8/harmony-ng?rev=e2435111e81c526d85ae061bca259e4a7e1883ed#e2435111e81c526d85ae061bca259e4a7e1883ed"
+source = "git+https://github.com/Harmony-NG/harmony-ng?rev=87a52a89ce61753a778b0e6533a1f43ecddb2336#87a52a89ce61753a778b0e6533a1f43ecddb2336"
 dependencies = [
  "qrcodegen",
  "serde",
