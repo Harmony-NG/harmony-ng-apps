@@ -38,7 +38,7 @@ serde_json = "1"
 unicode-segmentation = "1"
 # The remotes screen, shared with the setup app (docs/REMOTES_SCREEN.md).
 hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "e2435111e81c526d85ae061bca259e4a7e1883ed" }
-hng-plugins = { git = "https://github.com/avias8/harmony-ng", rev = "e2435111e81c526d85ae061bca259e4a7e1883ed" }
+hng-plugins = { git = "https://github.com/Harmony-NG/harmony-ng", rev = "87a52a89ce61753a778b0e6533a1f43ecddb2336" }
 # Plain HTTP and WebSocket to the Hub on the local network; TLS only for the cover art look-up
 # (artwork.rs), which the person turns on.
 ureq = { version = "3", default-features = false, features = ["json", "rustls-no-provider", "rustls-webpki-roots"] }

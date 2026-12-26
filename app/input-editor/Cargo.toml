@@ -21,5 +21,5 @@ sha2 = "0.10"
 sha2 = "0.10"
 
 [dependencies.hng-plugins]
-git = "https://github.com/avias8/harmony-ng"
-rev = "e2435111e81c526d85ae061bca259e4a7e1883ed"
+git = "https://github.com/Harmony-NG/harmony-ng"
+rev = "87a52a89ce61753a778b0e6533a1f43ecddb2336"

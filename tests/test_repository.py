@@ -16,22 +16,24 @@ SOURCE = json.loads((ROOT / "support/core/source.json").read_bytes())
 
 
 class NativeApps(unittest.TestCase):
-    def test_shared_crates_use_one_revision(self):
-        repo = SOURCE["repository"]
-        rev = SOURCE["revision"]
-        self.assertRegex(rev, r"^[0-9a-f]{40}$")
+    def test_shared_crates_use_the_pinned_revisions(self):
+        def pin(prefix=""):
+            repo, rev = SOURCE[prefix + "repository"], SOURCE[prefix + "revision"]
+            self.assertRegex(rev, r"^[0-9a-f]{40}$")
+            return f"git+{repo}?rev={rev}#{rev}"
+
+        fork, official = pin(), pin("official_")
         shared = {"hng-core", "hng-plugins", "hng-remotes", "hng-hub-account"}
-        for name in ("desktop", "input-editor", "gpui-ios", "gpui-android"):
+        editor = {("hng-plugins", official), ("hng-remotes", fork)}
+        # hng-core brings the fork's hng-plugins, next to the input editor's official one.
+        with_core = editor | {(name, fork) for name in shared}
+        for name, wanted in (("desktop", with_core), ("input-editor", editor),
+                             ("gpui-ios", editor), ("gpui-android", with_core)):
             lock = tomllib.loads((APP / name / "Cargo.lock").read_text(encoding="utf8"))
             packages = lock["package"]
             with self.subTest(app=name):
-                wanted = shared if name in ("desktop", "gpui-android") else shared - {
-                    "hng-core", "hng-hub-account"
-                }
-                pinned = [p for p in packages if p["name"] in shared]
-                self.assertCountEqual([p["name"] for p in pinned], wanted)
-                for package in pinned:
-                    self.assertEqual(package.get("source"), f"git+{repo}?rev={rev}#{rev}")
+                pinned = [(p["name"], p.get("source")) for p in packages if p["name"] in shared]
+                self.assertCountEqual(pinned, wanted)
                 if name == "gpui-ios":
                     gpui = [p for p in packages if p["name"] == "gpui"]
                     self.assertEqual(len(gpui), 1)
