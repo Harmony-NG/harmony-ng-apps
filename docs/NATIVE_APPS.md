@@ -15,11 +15,17 @@ These are not official releases yet, and there are no official downloads.
 
 ## The core
 
-The Rust apps use `hng-core`, `hng-plugins`, `hng-remotes` and `hng-hub-account` from the same fork
-commit, `e2435111`, pinned in every `Cargo.toml`. It is `a7e9769d` with only the backup notes and
-checksums added to `hng-core`. No firmware step is implemented here.
+The Rust apps use four shared packages, pinned by commit in every `Cargo.toml`:
+
+- `hng-plugins` comes from the official core repository, at `87a52a89`, in the iPhone app and the
+  input editor (which the macOS menu bar app uses).
+- `hng-core`, `hng-remotes` and `hng-hub-account` come from the fork, at `e2435111`. It is `a7e9769d`
+  with only the backup notes and checksums added to `hng-core`. The desktop and Android apps also
+  take the fork's `hng-plugins`, because `hng-core` is built with it.
+
+No firmware step is implemented here.
 [support/core/source.json](../support/core/source.json) lists the few files copied from the core and
-their Git blob IDs. To move the pin, change every manifest and lockfile together, copy those files
+their Git blob IDs. To move a pin, change every manifest and lockfile together, copy those files
 again and run the checks.
 
 Some guides, workflows and download pages that the app READMEs name are not in this repository yet.
@@ -27,8 +33,10 @@ They are named without a link.
 
 ## Still to do
 
-- **Core:** only `hng-core` is in the official core repository. The other three packages have to go
-  there, and the pin then moves to a tagged version of it.
+- **Core:** all four packages are in the official core repository, but the apps still need the fork's
+  `hng-core`. Android passes `hng-remotes` and `hng-plugins` types to `hng-core`, so there they move
+  together with it. The official `hng-remotes` also pairs a PS3 remote with
+  `/api/bt-classic-input`, which the Hub software that Setup installs (4.0.5) does not have.
 - **Downloads:** firmware and plugins still come from the fork, checked with the fork's keys. They
   have to come from the official repositories.
 - **Pictures:** the Harmony pictures are [stand-ins](../app/gpui-ios/README.md#product-images) until
