@@ -96,7 +96,7 @@ pub(super) fn drawing(model: &str) -> Model {
 
 const MOVE_STEPS: [&str; 6] = [
     "Verify remote & owner key",
-    "Back up settings & flash volumes",
+    "Back up the remote",
     "Keep a copy of the original kernel",
     "Switch to Linux 6.18 & restart",
     "Install Harmony-NG software",
@@ -125,6 +125,15 @@ impl ProgressState {
         if let K6::System(Sys::Note(text)) = stage {
             self.notes.push(text.clone());
             return;
+        }
+        // Uploading a stock.* file happens before the kernel switch starts, so keep the
+        // checklist on whichever step is already active instead of ticking ahead.
+        if let K6::System(Sys::Sending { what, sent, total }) = stage {
+            if what.starts_with("stock.") {
+                let pct = sent.saturating_mul(100) / (*total).max(1);
+                self.active = format!("Copying {what} ({pct}%)…");
+                return;
+            }
         }
         let (step_index, active, verified) = describe_kernel6_stage(stage);
         self.step_index = step_index;
@@ -255,11 +264,21 @@ fn describe_kernel6_stage(
     }
 }
 
-/// The core's notes as sentences.
+/// The core's notes as plain-language sentences.
 fn notes_text(notes: Vec<String>) -> String {
     notes
         .iter()
         .map(|note| {
+            if let Some(name) = note
+                .strip_suffix(" changed while it was read (mounted): the copy is from one moment of it")
+            {
+                return format!(
+                    "{name}: data changed while it was read: this copy may not be complete or usable."
+                );
+            }
+            if note == "no \"kernel2\" volume: U-Boot has no stock fallback if a kernel write is cut" {
+                return "No backup slot found: if the update is interrupted, there is no automatic fallback to the original system.".to_owned();
+            }
             let mut chars = note.chars();
             let first = chars.next().map(|c| c.to_uppercase().to_string());
             format!("{}{}.", first.unwrap_or_default(), chars.as_str())
@@ -2572,6 +2591,31 @@ mod tests {
         assert_eq!(notes_text(noted.notes), "No fallback. Data changed.");
         // a remote that already runs Harmony-NG: no settings archive
         assert!(!last(&[K6::Checking, K6::Preparing]).contains("backup"));
+        // copying a stock.* file stays on the current step and leaves the milestone alone
+        let mut stock_send = ProgressState::default();
+        stock_send.record(&K6::System(Sys::BackingUp {
+            volume: "root".into(),
+            bytes: 2 * 1_048_576,
+        }));
+        stock_send.record(&K6::System(Sys::Sending {
+            what: "stock.uImage".into(),
+            sent: 1,
+            total: 2,
+        }));
+        assert_eq!(stock_send.step_index, 1);
+        assert_eq!(stock_send.active, "Copying stock.uImage (50%)…");
+        assert_eq!(
+            stock_send.last_verified.as_deref(),
+            Some("Pre-move checks passed")
+        );
+        // core notes are rewritten in plain language without changing unrelated notes
+        assert_eq!(
+            notes_text(vec![
+                "data changed while it was read (mounted): the copy is from one moment of it".into(),
+                "no \"kernel2\" volume: U-Boot has no stock fallback if a kernel write is cut".into(),
+            ]),
+            "data: data changed while it was read: this copy may not be complete or usable. No backup slot found: if the update is interrupted, there is no automatic fallback to the original system."
+        );
         assert_eq!(
             last(&[K6::System(Sys::KeepingStockKernel), sending()]),
             "Backup of the original kernel verified"
