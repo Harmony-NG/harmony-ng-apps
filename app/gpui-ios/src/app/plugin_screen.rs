@@ -16,6 +16,7 @@ use hng_plugins::{BundledAction, Kind, PS3_BD_REMOTE_ID};
 
 use super::{HngApp, Screen};
 use crate::hub::{self, HubError, StoredLogin};
+use crate::peer::{Doubt, Peer};
 use crate::plugins::{self, Entry, OnHub, PluginError, State, Stop};
 use crate::problems::Problem;
 use crate::store;
@@ -295,7 +296,9 @@ impl HngApp {
             let attempt = hub.clone();
             let mut result = cx
                 .background_spawn(async move {
-                    plugins::turn_on_sign_in(&attempt, &username, &password).map_err(|e| {
+                    // Sign-in is still off, so the Hub says who it is without mDNS.
+                    let peer = Peer::saved(&attempt.origin, Some(Doubt::Unknown));
+                    plugins::turn_on_sign_in(&attempt, &peer, &username, &password).map_err(|e| {
                         stop_with_request(
                             &PluginError::from(e),
                             "turn its sign-in on",
@@ -303,9 +306,9 @@ impl HngApp {
                         )
                     })?;
                     let login = if cfg!(target_os = "android") {
-                        attempt.sign_in_once(&username, &password)
+                        attempt.sign_in_once(&peer, &username, &password)
                     } else {
-                        attempt.sign_in(&username, &password, &name)
+                        attempt.sign_in(&peer, &username, &password, &name)
                     }.map_err(|e| match e {
                                 HubError::Unauthorized => {
                                     (plugins::wrong_password(), "POST /api/auth/token 401".into())

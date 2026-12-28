@@ -25,10 +25,11 @@ class NativeApps(unittest.TestCase):
         fork, official = pin(), pin("official_")
         shared = {"hng-core", "hng-plugins", "hng-remotes", "hng-hub-account"}
         editor = {("hng-plugins", official), ("hng-remotes", fork)}
+        phone = editor | {("hng-hub-account", fork)}
         # hng-core brings the fork's hng-plugins, next to the input editor's official one.
         with_core = editor | {(name, fork) for name in shared}
         for name, wanted in (("desktop", with_core), ("input-editor", editor),
-                             ("gpui-ios", editor), ("gpui-android", with_core)):
+                             ("gpui-ios", phone), ("gpui-android", with_core)):
             lock = tomllib.loads((APP / name / "Cargo.lock").read_text(encoding="utf8"))
             packages = lock["package"]
             with self.subTest(app=name):

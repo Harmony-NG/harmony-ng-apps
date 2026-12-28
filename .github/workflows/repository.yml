@@ -1,0 +1,29 @@
+name: Repository
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repository-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    name: Python tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tests/test_repository.py
+      # Without it, the test of the signed runtime is skipped.
+      - run: python3 -c 'import cryptography' || sudo apt-get install -y python3-cryptography
+      - run: python3 app/desktop/scripts/test_package_setup.py
+      - run: python3 app/desktop/scripts/test_windows_release.py
+      - run: python3 app/desktop/linux/test_companion_release.py
