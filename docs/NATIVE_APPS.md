@@ -37,11 +37,25 @@ They are named without a link.
   (Microsoft WHQL-signed, no `.sys` binaries) as a third-party artifact excluded from MIT and
   Apache-2.0, matching the core repository, so Windows 10/11 Setup works out of the box. See
   [support/core/rndis/README.md](../support/core/rndis/README.md).
-- **Automation:** there are no build or release workflows here yet.
+- **Automation:** pull requests are checked (see below), but there are no release workflows here yet.
+- **Formatting and lint:** most of the Rust code does not pass `cargo fmt --check` yet, so GitHub does
+  not check it. Clippy only runs on the packages that pass it.
 
 ## Checks
 
-Python 3.11 or newer with `cryptography`, and Rust 1.100.0:
+GitHub runs these on a pull request, each only when files it depends on change:
+
+| Workflow | What it checks |
+| --- | --- |
+| [Repository](../.github/workflows/repository.yml) | The Python tests, on every pull request |
+| [Desktop](../.github/workflows/desktop.yml) | Setup and Companion tests on Linux, macOS and Windows |
+| [Android](../.github/workflows/android.yml) | The Android library, `hng-handset` and the input editor, on Linux. No APK is built |
+| [iPhone and iPad](../.github/workflows/ios.yml) | The app's tests, and an unsigned archive with the Watch app |
+| [Apple apps](../.github/workflows/apple.yml) | The Swift packages, and unsigned Apple TV, Vision Pro and Watch builds |
+
+Nothing is signed or offered for download. The simulator UI tests are not run.
+
+To run them by hand, use Python 3.11 or newer with `cryptography`, and Rust 1.100.0:
 
 ```sh
 python3 tests/test_repository.py
@@ -53,10 +67,8 @@ cargo test --locked --manifest-path app/gpui-android/Cargo.toml
 cargo test --locked --manifest-path app/gpui-android/Cargo.toml -p hng-handset
 ```
 
-Two known problems:
+One known problem: `pins_match_the_desktop_release` in `hng-handset` fails. The desktop Setup now has
+touchscreen firmware 4.1.2, and the Android app still expects 4.0.2 until its files are reviewed.
 
-- On a Mac, `app/gpui-android/tests/companion.rs` does not compile yet.
-- `pins_match_the_desktop_release` in `hng-handset` fails. The desktop Setup now has touchscreen
-  firmware 4.1.2, and the Android app still expects 4.0.2 until its files are reviewed.
-
-On an Apple silicon Mac, `scripts/check-mac.sh` also builds and tests the Apple apps without signing.
+On an Apple silicon Mac, `scripts/check-mac.sh` also builds the Apple apps without signing and runs
+their tests that need no simulator.
