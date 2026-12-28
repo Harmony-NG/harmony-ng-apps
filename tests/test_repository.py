@@ -26,6 +26,8 @@ class NativeApps(unittest.TestCase):
             packages = lock["package"]
             with self.subTest(app=name):
                 wanted = shared if name in ("desktop", "gpui-android") else shared - {
+                    "hng-core"
+                } if name == "gpui-ios" else shared - {
                     "hng-core", "hng-hub-account"
                 }
                 pinned = [p for p in packages if p["name"] in shared]
