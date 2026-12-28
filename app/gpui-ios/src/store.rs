@@ -243,6 +243,11 @@ pub fn factory_id(id: &str) -> bool {
 /// moved there: that entry goes, and its name stays with the Hub when the new entry has none. The
 /// sign-in of a Hub this one replaced goes too.
 pub fn bind(origin: &str, unit: &str) {
+    let Ok(_guard) = GRANTS.lock() else { return };
+    bind_unlocked(origin, unit);
+}
+
+fn bind_unlocked(origin: &str, unit: &str) {
     let replaced = saved_unit(origin);
     let (list, moved) = bound(saved_hubs(), origin, unit);
     write_hubs(&list);
@@ -376,6 +381,8 @@ pub fn load_login(origin: &str) -> Result<Option<StoredLogin>, String> {
     read_login(origin)
 }
 
+/// Held while saved sign-ins, and the list entries they belong to, change together. Not reentrant:
+/// the `_unlocked` functions are for callers that hold it.
 static GRANTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(target_os = "android")]
@@ -404,7 +411,7 @@ pub fn save_login(origin: &str, login: &StoredLogin) -> Result<(), String> {
         return Err("Cannot confirm Hub identity".into());
     };
     write_login(&format!("unit:{unit}"), login)?;
-    bind(origin, unit);
+    bind_unlocked(origin, unit);
     #[cfg(target_os = "android")]
     if !saved_hubs().iter().any(|h| h.origin == origin && h.unit.as_ref() == Some(unit)) {
         delete_login(&format!("unit:{unit}"));
