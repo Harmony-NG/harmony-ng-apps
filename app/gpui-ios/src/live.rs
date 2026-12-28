@@ -587,10 +587,11 @@ mod reconnect {
                 let mut stream = stream.unwrap();
                 let mut line = String::new();
                 BufReader::new(&stream).read_line(&mut line).unwrap();
+                // Before the reply: the test counts the requests as soon as it has the last one.
+                tx.send(line).unwrap();
                 let _ = stream.write_all(
                     b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                 );
-                tx.send(line).unwrap();
             }
         });
         let saved = peer("12345678901234-123456", None);
