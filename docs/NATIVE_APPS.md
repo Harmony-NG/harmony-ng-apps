@@ -16,7 +16,8 @@ These are not official releases yet, and there are no official downloads.
 ## The core
 
 The Rust apps use `hng-core`, `hng-plugins`, `hng-remotes` and `hng-hub-account` from the same fork
-commit, `a7e9769d`, pinned in every `Cargo.toml`. No firmware step is implemented here.
+commit, `e2435111`, pinned in every `Cargo.toml`. It is `a7e9769d` with only the backup notes and
+checksums added to `hng-core`. No firmware step is implemented here.
 [support/core/source.json](../support/core/source.json) lists the few files copied from the core and
 their Git blob IDs. To move the pin, change every manifest and lockfile together, copy those files
 again and run the checks.
@@ -36,11 +37,25 @@ They are named without a link.
   (Microsoft WHQL-signed, no `.sys` binaries) as a third-party artifact excluded from MIT and
   Apache-2.0, matching the core repository, so Windows 10/11 Setup works out of the box. See
   [support/core/rndis/README.md](../support/core/rndis/README.md).
-- **Automation:** there are no build or release workflows here yet.
+- **Automation:** pull requests are checked (see below), but there are no release workflows here yet.
+- **Formatting and lint:** most of the Rust code does not pass `cargo fmt --check` yet, so GitHub does
+  not check it. Clippy only runs on the packages that pass it.
 
 ## Checks
 
-Python 3.11 or newer with `cryptography`, and Rust 1.100.0:
+GitHub runs these on a pull request, each only when files it depends on change:
+
+| Workflow | What it checks |
+| --- | --- |
+| [Repository](../.github/workflows/repository.yml) | The Python tests, on every pull request |
+| [Desktop](../.github/workflows/desktop.yml) | Setup and Companion tests on Linux, macOS and Windows |
+| [Android](../.github/workflows/android.yml) | The Android library, `hng-handset` and the input editor, on Linux. No APK is built |
+| [iPhone and iPad](../.github/workflows/ios.yml) | The app's tests, and an unsigned archive with the Watch app |
+| [Apple apps](../.github/workflows/apple.yml) | The Swift packages, and unsigned Apple TV, Vision Pro and Watch builds |
+
+Nothing is signed or offered for download. The simulator UI tests are not run.
+
+To run them by hand, use Python 3.11 or newer with `cryptography`, and Rust 1.100.0:
 
 ```sh
 python3 tests/test_repository.py

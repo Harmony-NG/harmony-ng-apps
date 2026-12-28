@@ -96,8 +96,8 @@ pub(super) fn drawing(model: &str) -> Model {
 
 const MOVE_STEPS: [&str; 6] = [
     "Verify remote & owner key",
-    "Back up settings & flash volumes",
-    "Save original kernel to fallback slot",
+    "Back up the remote",
+    "Keep a copy of the original kernel",
     "Switch to Linux 6.18 & restart",
     "Install Harmony-NG software",
     "Verify running screen",
@@ -109,6 +109,48 @@ pub struct ProgressState {
     pub step_index: usize,
     pub active: String,
     pub last_verified: Option<String>,
+    /// The settings archive ran. The core skips it on a remote that already has Harmony-NG.
+    settings_saved: bool,
+    /// The stock-kernel tools went on. A remote on Linux 6.18 needs none.
+    tools_staged: bool,
+    /// What the core skipped or found unusual, for the screens during and after the move.
+    notes: Vec<String>,
+}
+
+#[cfg(any(not(target_os = "android"), test))]
+impl ProgressState {
+    /// Takes over a stage of the move. A milestone names only what the core has checked by then.
+    fn record(&mut self, stage: &hng_core::remote::Kernel6Stage) {
+        use hng_core::remote::{system::Stage as Sys, Kernel6Stage as K6};
+        if let K6::System(Sys::Note(text)) = stage {
+            self.notes.push(text.clone());
+            return;
+        }
+        // Uploading a stock.* file happens before the kernel switch starts, so keep the
+        // checklist on whichever step is already active instead of ticking ahead.
+        if let K6::System(Sys::Sending { what, sent, total }) = stage {
+            if what.starts_with("stock.") {
+                let pct = sent.saturating_mul(100) / (*total).max(1);
+                self.active = format!("Copying {what} ({pct}%)…");
+                return;
+            }
+        }
+        let (step_index, active, verified) = describe_kernel6_stage(stage);
+        self.step_index = step_index;
+        self.active = active;
+        self.settings_saved |= matches!(stage, K6::BackingUpFiles);
+        self.tools_staged |= matches!(stage, K6::Preparing);
+        let verified = match stage {
+            K6::Preparing if !self.settings_saved => Some("Identity and owner access verified"),
+            K6::System(Sys::Checking) if !self.tools_staged => {
+                Some("Identity and owner access verified")
+            }
+            _ => verified,
+        };
+        if let Some(done) = verified {
+            self.last_verified = Some(done.to_owned());
+        }
+    }
 }
 
 /// Preserved device evidence from the last check or interrupted remote operation.
@@ -180,15 +222,17 @@ fn describe_kernel6_stage(
         ),
         K6::System(Sys::KeepingStockKernel) => (
             2,
-            "Keeping original kernel in fallback slot…".into(),
-            Some("Flash volume backup verified"),
+            "Keeping a copy of the original kernel…".into(),
+            // only this one: a mounted volume that could not be read does not stop the core
+            Some("Backup of the original kernel verified"),
         ),
         K6::System(Sys::Sending { what, sent, total }) => {
             let pct = sent.saturating_mul(100) / (*total).max(1);
             (
                 3,
                 format!("Copying {what} ({pct}%)…"),
-                Some("Original kernel saved to fallback slot"),
+                // not that the fallback slot is written: some remotes have none
+                None,
             )
         }
         K6::System(Sys::WritingKernel) => (
@@ -206,6 +250,7 @@ fn describe_kernel6_stage(
             "Waiting for remote on Linux 6.18…".into(),
             Some("Linux 6.18 kernel written and verified"),
         ),
+        K6::System(Sys::Note(text)) => (1, text.clone(), None),
         K6::Deploying => (
             4,
             "Installing Harmony-NG software…".into(),
@@ -217,6 +262,29 @@ fn describe_kernel6_stage(
             Some("Harmony-NG files deployed"),
         ),
     }
+}
+
+/// The core's notes as plain-language sentences.
+fn notes_text(notes: Vec<String>) -> String {
+    notes
+        .iter()
+        .map(|note| {
+            if let Some(name) = note
+                .strip_suffix(" changed while it was read (mounted): the copy is from one moment of it")
+            {
+                return format!(
+                    "{name}: data changed while it was read: this copy may not be complete or usable."
+                );
+            }
+            if note == "no \"kernel2\" volume: U-Boot has no stock fallback if a kernel write is cut" {
+                return "No backup slot found: if the update is interrupted, there is no automatic fallback to the original system.".to_owned();
+            }
+            let mut chars = note.chars();
+            let first = chars.next().map(|c| c.to_uppercase().to_string());
+            format!("{}{}.", first.unwrap_or_default(), chars.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn move_checklist(active_step: usize, detail: Option<&str>, failed: bool) -> impl IntoElement {
@@ -509,13 +577,10 @@ fn run_selected_with_progress(
             image,
             &mut |stage| {
                 if let Some(shared) = &progress {
-                    let (step_index, active, verified) = describe_kernel6_stage(&stage);
-                    let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    state.step_index = step_index;
-                    state.active = active;
-                    if let Some(done) = verified {
-                        state.last_verified = Some(done.to_owned());
-                    }
+                    shared
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .record(&stage);
                 }
             },
         )
@@ -785,6 +850,7 @@ impl Setup {
                     step_index: 1,
                     active: "Volume root · 48.2 MB (~15–20 min total)".into(),
                     last_verified: Some("Pre-move checks passed".into()),
+                    ..ProgressState::default()
                 })));
                 Page::MovingSystem("Ultimate".into())
             }
@@ -842,7 +908,7 @@ impl Setup {
             Arc::new(Mutex::new(ProgressState {
                 step_index: 0,
                 active: "Checking remote identity and owner key…".to_owned(),
-                last_verified: None,
+                ..ProgressState::default()
             }))
         });
         self.handset_progress = progress.clone();
@@ -954,6 +1020,7 @@ impl Setup {
                     .as_ref()
                     .and_then(|s| s.last_verified.clone());
                 let failed_step = progress_snapshot.as_ref().map(|s| s.step_index);
+                this.handset_notes = progress_snapshot.map(|s| s.notes).unwrap_or_default();
                 this.handset_progress = None;
                 this.handset = Some(match result {
                     Ok(h) if h.state == State::Installed => {
@@ -1630,6 +1697,10 @@ impl Setup {
             _ => "",
         };
         let drawing = drawing(model);
+        let notes = notes_text(match &self.handset_progress {
+            Some(shared) => shared.lock().unwrap_or_else(|e| e.into_inner()).notes.clone(),
+            None => self.handset_notes.clone(),
+        });
         let review = self.flow == Some(Flow::Install);
         let standalone = self.flow.is_none();
         let target_version = self
@@ -1881,6 +1952,11 @@ impl Setup {
                 .when_some(failed_step, |v, step| {
                     v.child(move_checklist(step, None, true))
                 })
+                .when(
+                    !notes.is_empty()
+                        && matches!(page, Page::MovingSystem(_) | Page::Done(_) | Page::Problem(..)),
+                    |v| v.child(notice_card(theme::warning(), "About this backup", notes)),
+                )
                 .when(matches!(page, Page::Problem(..)), |v| {
                     v.children(self.last_evidence_card())
                 })
@@ -2123,6 +2199,65 @@ fn run_windows_rndis_install() -> RndisOutcome {
     }
 }
 
+/// Under Program Files, where only an administrator can write.
+#[cfg(any(all(windows, rndis_driver), test))]
+const DRIVER_FOLDER: &str = "Harmony-NG Driver Setup";
+/// The elevated side's exit code when a file is not the one this Setup wrote.
+#[cfg(any(all(windows, rndis_driver), test))]
+const CHANGED_FILE: i32 = 3;
+
+/// The PowerShell command that asks for administrator rights and installs the driver from the
+/// folder `source`.
+///
+/// Every program of this user can write to `source`, also while Windows asks for permission. So
+/// the elevated side gets the checksums on its command line, reads each file once, compares it,
+/// and runs only its own copies in Program Files. Its result and log stay there as well: written
+/// to a folder of the user, a link could send them elsewhere. The next run removes them. The
+/// script's `Add-Type` compiles in the temporary folder, so that is the new folder too.
+#[cfg(any(all(windows, rndis_driver), test))]
+fn elevated_install(source: &str, stamp: &str, files: &[(&str, &[u8])]) -> String {
+    // PowerShell also ends a quoted string at the typographic quotes
+    let quoted = |text: &str| {
+        let mut out = String::from("'");
+        for c in text.chars() {
+            if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+                out.push(c);
+            }
+            out.push(c);
+        }
+        out + "'"
+    };
+    let list = files
+        .iter()
+        .map(|(name, data)| {
+            let sum = hng_core::remote::identity::sha256_hex(data);
+            format!("@({},'{sum}')", quoted(name))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    // No double quotes: this is one double-quoted argument. Only .NET calls before the check, and
+    // only Windows' own modules after it, because a user folder comes first in PSModulePath.
+    let elevated = format!(
+        "$ErrorActionPreference='Stop'; $env:PSModulePath=$PSHOME+'\\Modules'; \
+         $p=[Environment]::GetFolderPath('ProgramFiles')+'\\{DRIVER_FOLDER}'; \
+         if([IO.Directory]::Exists($p)){{[IO.Directory]::Delete($p,$true)}}; \
+         $o=$p+'\\{stamp}'; $h=[Security.Cryptography.SHA256]::Create(); \
+         foreach($f in @({list})){{ \
+         $b=[IO.File]::ReadAllBytes({}+'\\'+$f[0]); \
+         if([BitConverter]::ToString($h.ComputeHash($b)).Replace('-','') -ne $f[1]){{exit {CHANGED_FILE}}}; \
+         $t=$o+'\\'+$f[0]; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($t)); \
+         [IO.File]::WriteAllBytes($t,$b)}}; \
+         $env:TEMP=$o; $env:TMP=$o; \
+         & ($o+'\\setup_remote_driver.ps1') -NonInteractive -ResultFile ($o+'\\result.txt') \
+         -LogFile ($o+'\\install.log'); exit $LASTEXITCODE",
+        quoted(source)
+    );
+    format!(
+        "try {{ $p = Start-Process ($PSHOME+'\\powershell.exe') -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-Command',{}) -PassThru -Wait; exit $p.ExitCode }} catch {{ exit 1223 }}",
+        quoted(&format!("\"{elevated}\""))
+    )
+}
+
 #[cfg(all(windows, rndis_driver))]
 fn run_windows_rndis_install() -> RndisOutcome {
     use std::os::windows::process::CommandExt;
@@ -2147,8 +2282,6 @@ fn run_windows_rndis_install() -> RndisOutcome {
         };
     }
     let script_path = dir.join("setup_remote_driver.ps1");
-    let result_path = dir.join("result.txt");
-    let log_path = dir.join("install.log");
     let write_err = std::fs::write(&script_path, SCRIPT)
         .err()
         .map(|e| format!("Could not write driver installer script: {e}"))
@@ -2170,12 +2303,15 @@ fn run_windows_rndis_install() -> RndisOutcome {
         };
     }
 
-    let q = |p: &std::path::Path| p.to_string_lossy().replace('\'', "''");
-    let cmd = format!(
-        "try {{ $p = Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','\"{}\"','-NonInteractive','-ResultFile','\"{}\"','-LogFile','\"{}\"') -PassThru -Wait; exit $p.ExitCode }} catch {{ exit 1223 }}",
-        q(&script_path),
-        q(&result_path),
-        q(&log_path)
+    let stamp = format!("{}-{stamp}", std::process::id());
+    let cmd = elevated_install(
+        &dir.to_string_lossy(),
+        &stamp,
+        &[
+            ("setup_remote_driver.ps1", SCRIPT),
+            (r"drivers\windows\rndis\rndis.inf", INF),
+            (r"drivers\windows\rndis\RNDIS.cat", CAT),
+        ],
     );
     let status = match std::process::Command::new("powershell.exe")
         .creation_flags(CREATE_NO_WINDOW)
@@ -2192,11 +2328,25 @@ fn run_windows_rndis_install() -> RndisOutcome {
         }
     };
 
-    let result_text = std::fs::read_to_string(&result_path).unwrap_or_default();
-    let log_excerpt = std::fs::read_to_string(&log_path)
+    let _ = std::fs::remove_dir_all(&dir);
+    if status.code() == Some(CHANGED_FILE) {
+        return RndisOutcome::Failed {
+            message: "The driver files changed before Windows could use them. Nothing was \
+                      installed. Check this computer for unwanted software, then try again."
+                .to_owned(),
+            log_excerpt: None,
+        };
+    }
+    // written by the administrator's side, where this process may only read
+    let out = std::env::var_os("ProgramFiles")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+        .join(DRIVER_FOLDER)
+        .join(&stamp);
+    let result_text = std::fs::read_to_string(out.join("result.txt")).unwrap_or_default();
+    let log_excerpt = std::fs::read_to_string(out.join("install.log"))
         .ok()
         .and_then(|s| trim_driver_log(&s));
-    let _ = std::fs::remove_dir_all(&dir);
     parse_rndis_result(&result_text, status.code(), log_excerpt)
 }
 
@@ -2407,6 +2557,100 @@ mod tests {
             }
         }
         assert_eq!(prev_step, MOVE_STEPS.len() - 1);
+    }
+
+    #[test]
+    fn milestones_name_only_what_was_saved() {
+        use hng_core::remote::{system::Stage as Sys, Kernel6Stage as K6};
+        let sending = || {
+            K6::System(Sys::Sending {
+                what: "rootfs.sqfs".into(),
+                sent: 1,
+                total: 2,
+            })
+        };
+        let last = |stages: &[K6]| {
+            let mut state = ProgressState::default();
+            stages.iter().for_each(|s| state.record(s));
+            state.last_verified.unwrap()
+        };
+        assert_eq!(
+            last(&[K6::Checking, K6::BackingUpFiles, K6::Preparing]),
+            "Original settings backup verified"
+        );
+        // a note is kept, and changes neither the step nor the milestone
+        let mut noted = ProgressState::default();
+        noted.record(&K6::System(Sys::KeepingStockKernel));
+        noted.record(&K6::System(Sys::Note("no fallback".into())));
+        noted.record(&K6::System(Sys::Note("data changed".into())));
+        assert_eq!(noted.step_index, 2);
+        assert_eq!(
+            noted.last_verified.as_deref(),
+            Some("Backup of the original kernel verified")
+        );
+        assert_eq!(notes_text(noted.notes), "No fallback. Data changed.");
+        // a remote that already runs Harmony-NG: no settings archive
+        assert!(!last(&[K6::Checking, K6::Preparing]).contains("backup"));
+        // copying a stock.* file stays on the current step and leaves the milestone alone
+        let mut stock_send = ProgressState::default();
+        stock_send.record(&K6::System(Sys::BackingUp {
+            volume: "root".into(),
+            bytes: 2 * 1_048_576,
+        }));
+        stock_send.record(&K6::System(Sys::Sending {
+            what: "stock.uImage".into(),
+            sent: 1,
+            total: 2,
+        }));
+        assert_eq!(stock_send.step_index, 1);
+        assert_eq!(stock_send.active, "Copying stock.uImage (50%)…");
+        assert_eq!(
+            stock_send.last_verified.as_deref(),
+            Some("Pre-move checks passed")
+        );
+        // core notes are rewritten in plain language without changing unrelated notes
+        assert_eq!(
+            notes_text(vec![
+                "data changed while it was read (mounted): the copy is from one moment of it".into(),
+                "no \"kernel2\" volume: U-Boot has no stock fallback if a kernel write is cut".into(),
+            ]),
+            "data: data changed while it was read: this copy may not be complete or usable. No backup slot found: if the update is interrupted, there is no automatic fallback to the original system."
+        );
+        assert_eq!(
+            last(&[K6::System(Sys::KeepingStockKernel), sending()]),
+            "Backup of the original kernel verified"
+        );
+        // Linux 6.18 already runs: nothing was kept in this run
+        assert_eq!(
+            last(&[K6::System(Sys::Checking), sending()]),
+            "Identity and owner access verified"
+        );
+    }
+
+    #[test]
+    fn the_elevated_driver_install_runs_only_checked_copies() {
+        let cmd = elevated_install(
+            r"C:\Users\O'Neil\Temp\x",
+            "7-42",
+            &[("setup_remote_driver.ps1", b"script"), (r"drivers\a.inf", b"inf")],
+        );
+        for data in [&b"script"[..], b"inf"] {
+            assert!(cmd.contains(&hng_core::remote::identity::sha256_hex(data)));
+        }
+        // nothing runs from the user's folder: it is only read
+        assert_eq!(cmd.matches("O''''Neil").count(), 1);
+        assert!(cmd.contains("ReadAllBytes(''C:\\Users\\O''''Neil"));
+        assert!(!cmd.contains("-File"));
+        // one double-quoted argument, inside one single-quoted string
+        assert_eq!(cmd.matches('"').count(), 2);
+        assert_eq!(cmd.matches('\'').count() % 2, 0);
+        assert!(cmd.len() < 8000, "{}", cmd.len());
+        // the check comes before the copy, and the copy before the run
+        let at = |text: &str| cmd.find(text).unwrap();
+        assert!(at("ComputeHash") < at("WriteAllBytes"));
+        assert!(at("WriteAllBytes") < at("& ("));
+        // the script compiles C# in the temporary folder: not in the user's
+        assert!(at("$env:TEMP=$o; $env:TMP=$o;") < at("& ("));
     }
 
     #[test]
