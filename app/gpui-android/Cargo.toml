@@ -51,6 +51,11 @@ async-channel = "2"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 ureq = { version = "3.6", default-features = false, features = ["json"] }
 
+# The shared iOS code in tests/companion.rs uses these for Bonjour and the Keychain.
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+libc = "0.2"
+security-framework = { version = "3", default-features = false }
+
 [profile.dev]
 debug = 0
 strip = "debuginfo"

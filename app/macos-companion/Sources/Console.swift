@@ -393,9 +393,9 @@ extension SequenceStep {
       delay.map { $0 > 0 ? "wait \(Self.time($0))" : "" } ?? "",
     ].filter { !$0.isEmpty }.joined(separator: " · ")
   }
-  /// "0.35 s" or "1.5 s".
-  static func time(_ ms: Int) -> String {
-    (Double(ms) / 1000).formatted(.number.precision(.fractionLength(0...3))) + " s"
+  /// "0.35 s" or "1.5 s", with the decimal separator of the user's region.
+  static func time(_ ms: Int, locale: Locale = .current) -> String {
+    (Double(ms) / 1000).formatted(.number.precision(.fractionLength(0...3)).locale(locale)) + " s"
   }
 }
 extension SequenceStep {
