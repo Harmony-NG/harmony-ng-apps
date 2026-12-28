@@ -37,7 +37,7 @@ sha2 = "0.10"
 gpui = "0.3"
 gpui_platform = "0.3"
 unicode-segmentation = "1.14"
-hng-core = { git = "https://github.com/avias8/harmony-ng", rev = "a7e9769d86a2b6db05b4b864e3bb3a7a85748a66", features = ["stock-export-preview"] }
+hng-core = { git = "https://github.com/avias8/harmony-ng", rev = "e2435111e81c526d85ae061bca259e4a7e1883ed", features = ["stock-export-preview"] }
 # the simulated Hub's status objects (already in the build through hng-core)
 serde_json = "1"
 zeroize = "1"

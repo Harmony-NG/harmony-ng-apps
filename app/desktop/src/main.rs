@@ -116,6 +116,8 @@ pub struct Setup {
     handset_image: Option<Arc<hng_core::release::stable::Touchscreen>>,
     handset_progress: Option<Arc<Mutex<handset::ProgressState>>>,
     handset_last: Option<handset::LastEvidence>,
+    /// What the last move to Linux 6.18 skipped or found unusual.
+    handset_notes: Vec<String>,
     #[cfg(windows)]
     rndis_busy: bool,
     #[cfg(windows)]
@@ -341,6 +343,7 @@ impl Setup {
             handset_image: None,
             handset_progress: None,
             handset_last: None,
+            handset_notes: Vec::new(),
             #[cfg(windows)]
             rndis_busy: false,
             #[cfg(windows)]
