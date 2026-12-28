@@ -16,7 +16,8 @@ These are not official releases yet, and there are no official downloads.
 ## The core
 
 The Rust apps use `hng-core`, `hng-plugins`, `hng-remotes` and `hng-hub-account` from the same fork
-commit, `a7e9769d`, pinned in every `Cargo.toml`. No firmware step is implemented here.
+commit, `e2435111`, pinned in every `Cargo.toml`. It is `a7e9769d` with only the backup notes and
+checksums added to `hng-core`. No firmware step is implemented here.
 [support/core/source.json](../support/core/source.json) lists the few files copied from the core and
 their Git blob IDs. To move the pin, change every manifest and lockfile together, copy those files
 again and run the checks.
