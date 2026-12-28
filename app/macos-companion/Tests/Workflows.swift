@@ -458,9 +458,11 @@ func startFixture(_ scenario: String) throws -> (Process, Int) {
   #expect(s.draft?.id == "a" + a.id && s.draftCopy == 1 && !s.online)
 }
 @Test func stepTimesReadInSeconds() throws {
-  #expect(SequenceStep.time(350) == "0.35 s" && SequenceStep.time(1500) == "1.5 s" && SequenceStep.time(1005) == "1.005 s")
+  let en = Locale(identifier: "en_US"), fr = Locale(identifier: "fr_FR")
+  #expect([350, 1500, 1005].map { SequenceStep.time($0, locale: en) } == ["0.35 s", "1.5 s", "1.005 s"])
+  #expect([350, 1500, 1005].map { SequenceStep.time($0, locale: fr) } == ["0,35 s", "1,5 s", "1,005 s"])
   let wait = try SequenceStep(delay: 1500)
-  #expect(wait.title == "Wait 1.5 s" && wait.times.isEmpty)
+  #expect(wait.title == "Wait \(SequenceStep.time(1500))" && wait.times.isEmpty)
   #expect(wait.allowed(0.35, hold: false) == (350, nil))
   #expect(wait.allowed(500, hold: false).0 == 120_000 && wait.allowed(500, hold: true).0 == 10_000)
   #expect(wait.allowed(0, hold: false) == (1500, nil) && wait.allowed(0, hold: true) == (0, nil))
@@ -476,14 +478,16 @@ private struct StepHost: View {
   var body: some View { Steps(steps: $box.steps, failure: $box.failure, devices: []) }
 }
 /// Moving a row and saving both end editing first, which must store a typed time at once.
-@MainActor @Test func endingEditingStoresTheTypedTime() async throws {
+@MainActor @Test(.serialized, arguments: [("en_US", "."), ("fr_FR", ",")])
+func endingEditingStoresTheTypedTime(locale: String, separator: String) async throws {
   _ = NSApplication.shared
   let box = StepBox()
   box.steps = [try SequenceStep(delay: 1500), try SequenceStep(delay: 700)]
   let window = NSWindow(
     contentRect: NSRect(x: -3000, y: -3000, width: 640, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
   window.isReleasedWhenClosed = false
-  window.contentView = NSHostingView(rootView: StepHost(box: box))
+  window.contentView = NSHostingView(
+    rootView: StepHost(box: box).environment(\.locale, Locale(identifier: locale)))
   window.orderBack(nil)
   defer { window.close() }
   func fields(_ v: NSView) -> [NSTextField] {
@@ -495,7 +499,7 @@ private struct StepHost: View {
     window.contentView?.layoutSubtreeIfNeeded()
     found = fields(window.contentView!)
   }
-  let field = try #require(found.first { $0.stringValue == "1.5" })
+  let field = try #require(found.first { $0.stringValue == "1\(separator)5" })
   #expect(window.makeFirstResponder(field))
   func type(_ keys: String) async throws {
     let text = try #require(field.currentEditor() as? NSTextView)
@@ -507,7 +511,7 @@ private struct StepHost: View {
     }
     try await Task.sleep(for: .milliseconds(60))
   }
-  for (keys, delay) in [("2.25", 2250), ("0.5", 500), ("0.05", 50), ("12", 12000)] {
+  for (keys, delay) in [("2\(separator)25", 2250), ("0\(separator)5", 500), ("0\(separator)05", 50), ("12", 12000)] {
     try await type(keys)
     #expect(field.stringValue == keys)
     #expect(box.steps.map(\.delay) == [delay, 700] && box.failure == nil)

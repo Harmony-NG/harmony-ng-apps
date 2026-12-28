@@ -18,6 +18,7 @@
 use std::time::Duration;
 
 use crate::hub::{Hub, HubError, HubResult};
+use crate::peer::Peer;
 use serde_json::{Value, json};
 
 pub use hng_plugins::text::sentence;
@@ -121,6 +122,9 @@ pub fn stop_for(error: &PluginError, doing: &str) -> Stop {
                 sentence(detail)
             ),
         ),
+        PluginError::Hub(e @ HubError::Doubtful(_)) => {
+            Stop::new("This may not be your Hub", e.to_string())
+        }
         PluginError::NoPlugins => Stop::new(
             "This Hub's Harmony-NG has no plugins",
             "It is older than the plugin support: update it first, with the Harmony-NG setup app.",
@@ -269,8 +273,10 @@ pub fn matter_on_hub(entries: &[Entry]) -> Option<MatterOnHub> {
 
 /// Turns the Hub's authentication on with this admin account. Only for a Hub whose
 /// authentication is off: every LAN client is admin there, so the request needs no token.
-pub fn turn_on_sign_in(hub: &Hub, username: &str, password: &str) -> HubResult<()> {
-    hub.with_token(None).post(
+pub fn turn_on_sign_in(hub: &Hub, peer: &Peer, username: &str, password: &str) -> HubResult<()> {
+    let hub = hub.with_token(None);
+    peer.check_id(hub.get("/api/status")?["hub_id"].as_str())?;
+    hub.post(
         "/api/system-action",
         json!({
             "action": "auth",

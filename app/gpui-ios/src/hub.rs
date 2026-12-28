@@ -14,6 +14,8 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
+use crate::peer::{Doubt, Peer};
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum HubError {
     /// 401: no login, or the token no longer works.
@@ -26,6 +28,8 @@ pub enum HubError {
     Unreachable(String),
     /// An answer that is not what the API documents.
     Bad(String),
+    /// The device at this address may not be the saved Hub.
+    Doubtful(Doubt),
 }
 
 impl std::fmt::Display for HubError {
@@ -44,6 +48,16 @@ impl std::fmt::Display for HubError {
             HubError::Status(code, msg) if msg.is_empty() => write!(f, "The Hub answered {code}"),
             HubError::Status(code, msg) => write!(f, "{msg} ({code})"),
             HubError::Bad(msg) => write!(f, "{msg}"),
+            HubError::Doubtful(Doubt::Other) => write!(
+                f,
+                "A different Hub now uses this address. Choose your Hub again in the list, or \
+                 continue if you replaced it."
+            ),
+            HubError::Doubtful(Doubt::Unknown) => write!(
+                f,
+                "Couldn’t confirm that this is your saved Hub. Another device may be using its \
+                 address. Continue only if you’re sure."
+            ),
         }
     }
 }
@@ -71,6 +85,8 @@ impl KeyAction {
 }
 
 fn agent(timeout: Duration) -> ureq::Agent {
+    // For `https://` addresses, here and on the live connection.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .max_redirects(0)
@@ -483,20 +499,27 @@ impl Hub {
     /// on this Hub, so there is nothing to keep.
     pub fn sign_in(
         &self,
+        peer: &Peer,
         username: &str,
         password: &str,
         token_name: &str,
     ) -> HubResult<Option<StoredLogin>> {
-        self.authenticate(username, password, Some(token_name))
+        self.authenticate(peer, username, password, Some(token_name))
     }
 
     /// A temporary sign-in must never request a personal access token.
-    pub fn sign_in_once(&self, username: &str, password: &str) -> HubResult<Option<StoredLogin>> {
-        self.authenticate(username, password, None)
+    pub fn sign_in_once(
+        &self,
+        peer: &Peer,
+        username: &str,
+        password: &str,
+    ) -> HubResult<Option<StoredLogin>> {
+        self.authenticate(peer, username, password, None)
     }
 
     fn authenticate(
         &self,
+        peer: &Peer,
         username: &str,
         password: &str,
         token_name: Option<&str>,
@@ -507,6 +530,7 @@ impl Hub {
             Ok(_) | Err(HubError::Unauthorized) => {}
             Err(e) => return Err(e),
         }
+        peer.check(&self.origin)?;
         let login = anon.call(
             "POST",
             "/api/auth/token",
@@ -529,19 +553,11 @@ impl Hub {
             .or_else(|| str_field(&login, "role"))
             .unwrap_or_else(|| "user".into());
 
-        let unit = if token_name.is_some() || cfg!(target_os = "android") {
-            let status = anon.call("GET", "/api/status", None, Some(&session))?;
-            str_field(&status, "hub_id").filter(|id| crate::store::factory_id(id))
-        } else {
-            None
-        };
-        #[cfg(target_os = "android")]
-        if let Some(expected) = crate::store::saved_hubs().into_iter()
-            .find(|h| h.origin == self.origin).and_then(|h| h.unit)
-            && unit.as_deref() != Some(expected.as_str())
-        {
+        let status = anon.call("GET", "/api/status", None, Some(&session))?;
+        let unit = str_field(&status, "hub_id").filter(|id| crate::store::factory_id(id));
+        if let Err(e) = peer.check_id(unit.as_deref()) {
             let _ = anon.call("POST", "/api/auth/logout", None, Some(&session));
-            return Err(HubError::Bad("This address belongs to a different Hub. Check the address and select your Hub again.".into()));
+            return Err(e);
         }
         #[cfg(target_os = "android")]
         if let Err(e) = self.check_unit(unit.as_deref()) {

@@ -1247,7 +1247,7 @@ impl HngApp {
                     .when(busy, |b| b.opacity(0.5))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply_update(cx))),
                 );
-            if let Some(url) = u.release_url.clone() {
+            if let Some(url) = u.release_url.clone().filter(|url| crate::links::project_page(url)) {
                 card = card.child(
                     div()
                         .id("release-notes")

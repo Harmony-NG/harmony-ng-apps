@@ -27,7 +27,8 @@ final class PageLink {
             }
             if (!secure || (port != -1 && port != 443)) return false;
             if (host.equals("github.com")) {
-                return path.matches("/(avias8|iranl)/harmony-ng(/[-a-zA-Z0-9_./+]+|/)?") &&
+                // The same rule as project_page in gpui-ios/src/links.rs.
+                return path.matches("/(Harmony-NG/[-a-zA-Z0-9_.+]+|(avias8|iranl)/harmony-ng)(/[-a-zA-Z0-9_./+]*)?") &&
                     !path.contains("..") && !path.contains("//");
             }
             return host.equals("www.avivarma.ca") || host.equals("avias8.github.io");
