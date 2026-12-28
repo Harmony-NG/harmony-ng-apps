@@ -217,7 +217,7 @@ struct PickerScreen: View {
             .disabled(!login.isComplete)
             HStack(spacing: 22) {
                 Button("Sign in once") { signIn(remember: false) }.disabled(!login.isComplete)
-                Button("Choose another Hub") { login = HubLogin(); model.needsLogin = false }
+                Button("Choose another Hub") { login = HubLogin(); model.needsLogin = false; model.doubt = nil }
             }.buttonStyle(ActionButton(wide: true))
             if let doubt = model.doubt {
                 Label(doubt.warning, systemImage: "exclamationmark.triangle.fill")

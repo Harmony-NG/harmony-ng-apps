@@ -290,6 +290,7 @@ enum Action {
     guard !busy, draft == nil else { return }
     didManualLeave = true
     message = nil
+    doubt = nil
     accessGeneration += 1
     if signOut {
       forget(address)

@@ -119,7 +119,7 @@ final class Session {
     var address = ""
     var saved: [String]
     /// Why the last sign-in stopped before it was safe.
-    private(set) var doubt: HubDoubt?
+    var doubt: HubDoubt?
     private(set) var hasLogin = false
     private(set) var remembered = false
     private var attemptedResume = false
