@@ -200,11 +200,12 @@ struct SignInView: View {
     @Environment(WatchSession.self) private var model
     @State private var login = HubLogin()
     @State private var reveal = false
+    @State private var remember = true
     @State private var help = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        ScrollView {
+        ScrollViewReader { scroll in ScrollView {
             VStack(spacing: 6) {
                 HubIdentity(name: model.access.name(for: origin) ?? "Harmony Hub", origin: origin)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -246,6 +247,13 @@ struct SignInView: View {
                     .disabled(!login.isComplete)
                 Button("Sign in once") { submit(remember: false) }
                     .disabled(!login.isComplete)
+                if let doubt = model.doubt {
+                    Text(doubt.warning).id(doubt).font(.caption2).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 5)
+                    Button(doubt.action) { submit(remember: remember, accepting: doubt) }
+                        .disabled(!login.isComplete)
+                }
                 Text("Remember saves access on this watch for this Hub address.")
                     .font(.caption2).foregroundStyle(.secondary)
                     .padding(.horizontal, 5)
@@ -253,6 +261,10 @@ struct SignInView: View {
                 Button("Change Hub") { model.leave() }
             }
         }
+        // The warning sits below the button that was tapped, often off the screen.
+        .onChange(of: model.doubt) { _, doubt in
+            if let doubt { withAnimation { scroll.scrollTo(doubt, anchor: .top) } }
+        } }
         .watchTitle("Sign in")
         .sheet(isPresented: $help) {
             ScrollView {
@@ -271,12 +283,16 @@ struct SignInView: View {
         .onDisappear { login = HubLogin(); reveal = false }
     }
 
-    private func submit(remember: Bool) {
+    private func submit(remember: Bool, accepting doubt: HubDoubt? = nil) {
         guard login.isComplete, model.needsLogin, model.origin == origin else { return }
         let submitted = login
-        login.password = ""
         reveal = false
-        Task { await model.connect(origin, login: submitted, remember: remember) }
+        self.remember = remember
+        Task {
+            await model.connect(origin, login: submitted, remember: remember, accepting: doubt)
+            // A doubt leaves the password in place for the button that goes on.
+            if model.doubt == nil { login.password = "" }
+        }
     }
 }
 

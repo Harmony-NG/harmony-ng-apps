@@ -6,6 +6,10 @@ private final class TestVault: AccessVault {
     func read(_ origin: String) throws -> HubAccess? { grants[origin] }
     func add(_ access: HubAccess, for origin: String) throws { grants[origin] = access }
     func remove(_ origin: String) throws { grants[origin] = nil }
+    var units: [String: String] = [:]
+    func savedUnit(_ origin: String) -> String? { units[origin] }
+    func bind(_ unit: String, to origin: String) { units[origin] = unit }
+    func forgetLocal(_ origin: String) throws { try remove(origin); units[origin] = nil }
 }
 @testable import VisionCore
 
@@ -13,6 +17,9 @@ private final class Fixture: URLProtocol {
     static let lock = NSLock()
     static let pat = "pat_" + String(repeating: "b", count: 32)
     static var routes: [String] = []
+    /// A Hub that names itself, so checking it needs no lookup on the network.
+    static let unit = "12345678901234-654321"
+    static let named = "harmony-ng-\(unit).local"
     static var refuseActivity = false
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -33,9 +40,9 @@ private final class Fixture: URLProtocol {
         case "GET /api/auth/me": body = #"{"auth_enabled":true,"authenticated":true}"#
         case "POST /api/auth/logout": body = #"{"ok":true}"#
         case "GET /api/status":
-            if (url.host == "locked.local" || url.host?.hasSuffix(".invalid") == true) && !["Bearer fixture", "Bearer " + Self.pat].contains(request.value(forHTTPHeaderField: "Authorization") ?? "") {
+            if (["locked.local", Self.named].contains(url.host) || url.host?.hasSuffix(".invalid") == true) && !["Bearer fixture", "Bearer " + Self.pat].contains(request.value(forHTTPHeaderField: "Authorization") ?? "") {
                 code = 401
-            } else { body = #"{"hub_name":"Cinema","role":"admin"}"# }
+            } else { body = #"{"hub_name":"Cinema","role":"admin"\#(url.host == Self.named ? #","hub_id":"\#(Self.unit)""# : "")}"# }
         case "POST /api/auth/tokens":
             body = #"{"id":"tok_1234abcd","token":"\#(Self.pat)","role":"admin"}"#
         case "DELETE /api/auth/tokens":
@@ -109,6 +116,39 @@ final class SessionTests: XCTestCase {
         try await waitUntil { Fixture.lock.withLock { Fixture.routes.contains("POST /api/auth/logout") } }
         XCTAssertNil(hub.status)
         XCTAssertTrue(hub.devices.isEmpty)
+    }
+
+    func testPasswordWaitsForTheSavedHub() async throws {
+        Fixture.lock.withLock { Fixture.routes = [] }
+        let vault = TestVault()
+        let origin = "http://\(Fixture.named):8089"
+        vault.units[origin] = "12345678901234-123456"
+        let hub = makeSession(vault)
+        hub.connect(origin)
+        try await waitUntil { !hub.working }
+        XCTAssertTrue(hub.needsLogin)
+        hub.login("admin", "fixture")
+        try await waitUntil { !hub.working }
+        XCTAssertEqual(hub.doubt, .other)
+        XCTAssertTrue(hub.needsLogin)
+        XCTAssertNil(hub.status)
+        XCTAssertEqual(Self.count("POST /api/auth/token"), 0)
+        hub.login("admin", "fixture", accepting: hub.doubt)
+        try await waitUntil { !hub.working }
+        XCTAssertNil(hub.doubt)
+        XCTAssertNotNil(hub.status)
+        XCTAssertEqual(vault.units[origin], Fixture.unit)
+        hub.leave()
+        // The same Hub raises no question.
+        hub.connect(origin)
+        try await waitUntil { !hub.working }
+        hub.login("admin", "fixture")
+        try await waitUntil { !hub.working }
+        XCTAssertNil(hub.doubt)
+        XCTAssertNotNil(hub.status)
+        hub.leave()
+        hub.forget(origin)
+        XCTAssertNil(vault.units[origin])
     }
 
     func testCommandFailuresKeepTheirDistinctRecoveryPaths() async throws {

@@ -38,6 +38,10 @@ struct HubPicker: View {
                 .padding(44)
             }
             .overlay { if hub.working { ProgressView().controlSize(.large) } }
+            .onChange(of: hub.working) { _, working in
+                // A doubt leaves the form in place for the button that goes on.
+                if !working && hub.doubt == nil { account.password = ""; remember = false }
+            }
             .onChange(of: hub.needsLogin) { _, login in focus = login ? .password : nil }
         }
         .confirmationDialog("Forget Hub and revoke saved access?", isPresented: Binding(
@@ -63,8 +67,13 @@ struct HubPicker: View {
         SecureField("Password", text: $account.password)
             .textContentType(.password)
             .focused($focus, equals: .password)
-            .onSubmit(login)
+            .onSubmit { login() }
         Toggle("Remember on this Vision Pro", isOn: $remember)
+        if let doubt = hub.doubt {
+            Label(doubt.warning, systemImage: "exclamationmark.triangle.fill")
+                .fixedSize(horizontal: false, vertical: true)
+            Button(doubt.action) { login(accepting: doubt) }.disabled(!account.isComplete)
+        }
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) { signInActions }
             VStack(alignment: .leading, spacing: 12) { signInActions }
@@ -72,7 +81,7 @@ struct HubPicker: View {
     }
 
     @ViewBuilder private var signInActions: some View {
-        Button("Sign in", action: login).mainAction()
+        Button("Sign in") { login() }.mainAction()
             .disabled(!account.isComplete)
         HubPasswordButton(origin: hub.origin, login: $account, onFailure: { hub.problem = $0 })
         Button("Back") { account = HubLogin(); hub.leave() }
@@ -122,11 +131,9 @@ struct HubPicker: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func login() {
+    private func login(accepting doubt: HubDoubt? = nil) {
         guard account.isComplete, !hub.working else { return }
-        hub.login(account.username, account.password, remember: remember)
-        remember = false
-        account.password = ""
+        hub.login(account.username, account.password, remember: remember, accepting: doubt)
     }
 
     private func choice(_ name: String, _ host: String) -> some View {

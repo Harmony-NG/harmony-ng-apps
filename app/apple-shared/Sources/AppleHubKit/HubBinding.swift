@@ -18,13 +18,30 @@ public enum HubBinding {
     }
 
     static func matches(_ host: String, unit: String, resolve: (String) -> Set<String>) -> Bool {
-        guard factoryID(unit) != nil else { return false }
-        let name = "harmony-ng-\(unit).local"
-        if host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == name { return true }
-        return numeric(host) && resolve(name) == [host]
+        guard factoryID(unit) != nil, numeric(host) || self.unit(named: host) != nil else { return false }
+        return doubt(host, unit: unit, resolve: resolve) == nil
     }
 
-    private static func addresses(_ name: String) -> Set<String> {
+    /// The Hub that a `harmony-ng-<hub_id>.local` name stands for.
+    private static func unit(named host: String) -> String? {
+        let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard name.hasPrefix("harmony-ng-"), name.hasSuffix(".local") else { return nil }
+        return factoryID(String(name.dropFirst(11).dropLast(6)))
+    }
+
+    /// Nil when `host` is the Hub `unit`.
+    static func doubt(_ host: String, unit: String, resolve: (String) -> Set<String>) -> HubDoubt? {
+        if let named = self.unit(named: host) { return named == unit ? nil : .other }
+        // Lookups are IPv4 only, so they say nothing about an IPv6 address.
+        guard !host.contains(":") else { return .unknown }
+        let saved = resolve("harmony-ng-\(unit).local")
+        guard !saved.isEmpty else { return .unknown }
+        let here = numeric(host) ? [host] : resolve(host)
+        if here == saved { return nil }
+        return here.isDisjoint(with: saved) && !here.isEmpty ? .other : .unknown
+    }
+
+    static func addresses(_ name: String) -> Set<String> {
         var head: UnsafeMutablePointer<addrinfo>?
         var hints = addrinfo()
         hints.ai_family = AF_INET
@@ -60,9 +77,14 @@ extension HubKeychain {
         UserDefaults.standard.dictionary(forKey: indexKey) as? [String: String] ?? [:]
     }
 
+    /// The Hub that proved itself at `origin`. Kept after a sign-out, so the next one still checks it.
+    public func savedUnit(_ origin: String) -> String? { bindings[origin] }
+
+    /// Ties `origin` to the Hub that proved it is `unit`. The sign-in of a Hub it replaced goes.
     public func bind(_ unit: String, to origin: String) {
         guard HubBinding.factoryID(unit) != nil else { return }
         var map = bindings.filter { $0.value != unit }
+        if let replaced = map[origin] { try? remove(unitID: replaced) }
         map[origin] = unit
         UserDefaults.standard.set(map, forKey: indexKey)
     }
@@ -72,17 +94,24 @@ extension HubKeychain {
         return try read(origin)
     }
 
+    /// Removes the saved sign-in, not which Hub it was for.
     public func removeLocal(_ origin: String) throws {
-        var map = bindings
-        if let unit = map.removeValue(forKey: origin) {
-            try remove(unitID: unit)
-            UserDefaults.standard.set(map, forKey: indexKey)
-        }
+        if let unit = savedUnit(origin) { try remove(unitID: unit) }
         try remove(origin)
     }
 
+    /// Once the Hub leaves the list, any Hub may sign in at its address.
+    public func forgetLocal(_ origin: String) throws {
+        try removeLocal(origin)
+        UserDefaults.standard.set(bindings.filter { $0.key != origin }, forKey: indexKey)
+    }
+
     public func save(_ grant: HubAccess, at origin: String) throws {
-        guard let unit = grant.unitID else { return try add(grant, for: origin) }
+        guard let unit = grant.unitID else {
+            // A Hub that gives no id has replaced the one saved here.
+            if savedUnit(origin) != nil { try forgetLocal(origin) }
+            return try add(grant, for: origin)
+        }
         try add(grant, forUnitID: unit)
         bind(unit, to: origin)
     }
@@ -91,15 +120,18 @@ extension HubKeychain {
         let origin = url.absoluteString
         let map = bindings
         // Restrict moves to the previously approved scheme and port.
-        var match: String?
+        var match: (unit: String, saved: Result<HubAccess?, Error>)?
         for (old, unit) in map {
-            guard let prior = URL(string: old), prior.scheme == url.scheme, prior.port == url.port,
-                  await HubBinding.permits(url, unit: unit) else { continue }
+            guard let prior = URL(string: old), prior.scheme == url.scheme, prior.port == url.port else { continue }
+            // A signed-out Hub has nothing to offer: skip its slow lookup.
+            let saved = Result { try read(unitID: unit) }
+            if case .success(nil) = saved { continue }
+            guard await HubBinding.permits(url, unit: unit) else { continue }
             guard match == nil, map[origin] == nil || map[origin] == unit else { return nil }
-            match = unit
+            match = (unit, saved)
         }
         if let match {
-            guard let saved = try read(unitID: match), saved.unitID == match else { return nil }
+            guard let saved = try match.saved.get(), saved.unitID == match.unit else { return nil }
             return saved
         }
         guard map[origin] == nil, await HubBinding.permits(url, unit: nil) else { return nil }

@@ -40,6 +40,9 @@ live sends, first-time PS3 registration, logout and recent Hub management.
   network since HTTP exposes credentials and commands. HTTPS requires a trusted
   certificate. Sign-in is temporary unless you select **Remember on this Vision Pro**.
   This stores a revocable token in the local Keychain for that exact Hub origin.
+  Before a password goes to a saved address, the app checks which Hub is there. If it
+  is another one, or gives no answer, the app says so and sends the password only after
+  a second, explicit choice. An `https://` address relies on its certificate.
   Switch Hubs ends temporary sessions. Use Forget on a recent Hub to remove
   its saved access and request revocation.
 - Use the tabs beside the window for **Activities**, **Devices** and **Remotes**. The remote

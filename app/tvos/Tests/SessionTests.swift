@@ -9,6 +9,10 @@ private final class HubStub: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var writes = [String]()
     static let token = "pat_" + String(repeating: "1", count: 32)
     static let origin = "http://living.invalid:8089"
+    /// A Hub that names itself, so checking it needs no lookup on the network.
+    static let unit = "12345678901234-654321"
+    static let named = "http://harmony-ng-\(unit).local:8089"
+    nonisolated(unsafe) static var logins = 0
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -20,7 +24,8 @@ private final class HubStub: URLProtocol, @unchecked Sendable {
         var json = #"{"ok":true}"#
         let admin = mode != "operator"
         let role = admin ? "admin" : "user"
-        if !url.absoluteString.hasPrefix(Self.origin + "/") {
+        let named = url.absoluteString.hasPrefix(Self.named + "/")
+        if !named && !url.absoluteString.hasPrefix(Self.origin + "/") {
             XCTAssertNil(auth)
             status = 401
         } else if mode == "offline" {
@@ -31,6 +36,7 @@ private final class HubStub: URLProtocol, @unchecked Sendable {
         } else if url.path == "/api/auth/token" {
             XCTAssertEqual(request.httpMethod, "POST")
             XCTAssertNil(auth)
+            Self.lock.withLock { Self.logins += 1 }
             json = #"{"access_token":"temporary"}"#
         } else if (auth == nil && mode != "open") || mode == "revoked" {
             status = 401
@@ -52,7 +58,7 @@ private final class HubStub: URLProtocol, @unchecked Sendable {
             case "/api/auth/me": json = #"{"auth_enabled":true,"authenticated":true}"#
             case "/api/status":
                 if mode == "resume" { XCTAssertEqual(auth, "Bearer " + Self.token) }
-                json = #"{"hub_name":"Living Room","role":"\#(role)"}"#
+                json = #"{"hub_name":"Living Room","role":"\#(role)"\#(named ? #","hub_id":"\#(Self.unit)""# : "")}"#
             case "/api/system-info":
                 XCTAssertTrue(admin)
                 json = #"{"mem_total_kb":29000}"#
@@ -107,6 +113,36 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(try vault.read(unitID: unit))
     }
 
+    func testPasswordWaitsForTheSavedHub() async throws {
+        let origin = HubStub.named
+        defer { try? vault.forgetLocal(origin) }
+        HubStub.lock.withLock { HubStub.logins = 0 }
+        func logins() -> Int { HubStub.lock.withLock { HubStub.logins } }
+        vault.bind("12345678901234-123456", to: origin)
+        let app = session()
+        await app.connect(origin)
+        XCTAssertTrue(app.needsLogin)
+        await app.connect(origin, username: "fixture", password: "dummy", remember: true)
+        XCTAssertEqual(app.doubt, .other)
+        XCTAssertTrue(app.needsLogin)
+        XCTAssertNil(app.hub)
+        XCTAssertEqual(logins(), 0)
+        await app.connect(origin, username: "fixture", password: "dummy", remember: true, accepting: app.doubt)
+        XCTAssertNil(app.doubt)
+        XCTAssertNotNil(app.hub)
+        XCTAssertEqual(vault.savedUnit(origin), HubStub.unit)
+        // The sign-out keeps the id, and the same Hub raises no question.
+        await app.signOut()
+        XCTAssertNil(try vault.localAccess(origin))
+        XCTAssertEqual(vault.savedUnit(origin), HubStub.unit)
+        await app.connect(origin, username: "fixture", password: "dummy")
+        XCTAssertNil(app.doubt)
+        XCTAssertNotNil(app.hub)
+        XCTAssertEqual(logins(), 2)
+        app.leave()
+        await app.forget(origin)
+        XCTAssertNil(vault.savedUnit(origin))
+    }
 
     private func session(_ mode: String = "normal") -> Session {
         let config = URLSessionConfiguration.ephemeral

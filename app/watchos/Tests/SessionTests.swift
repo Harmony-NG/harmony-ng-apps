@@ -75,6 +75,37 @@ import XCTest
         return model
     }
 
+    func testPasswordWaitsForTheSavedHub() async throws {
+        defer { try? vault.forgetLocal(origin) }
+        let unit = "12345678901234-654321"
+        vault.bind("12345678901234-123456", to: origin)
+        let model = session("identified")
+        await model.connect(origin)
+        XCTAssertTrue(model.needsLogin)
+        var form = HubLogin()
+        // The fixture would refuse this password, so a doubt means that it was never sent.
+        form.fill(username: "admin", password: "wrong")
+        await model.connect(origin, login: form, remember: true)
+        XCTAssertEqual(model.doubt, .unknown)
+        XCTAssertNil(model.message)
+        // Another Hub is a new question, even after the login.
+        form.fill(username: "admin", password: "demo")
+        await model.connect(origin, login: form, remember: true, accepting: .unknown)
+        XCTAssertEqual(model.doubt, .other)
+        XCTAssertTrue(model.needsLogin)
+        XCTAssertNil(model.hub)
+        XCTAssertEqual(vault.savedUnit(origin), "12345678901234-123456")
+        await model.connect(origin, login: form, remember: true, accepting: .other)
+        XCTAssertNil(model.doubt)
+        XCTAssertNotNil(model.hub)
+        XCTAssertEqual(vault.savedUnit(origin), unit)
+        await model.remove(origin, forget: false)
+        XCTAssertNil(try vault.localAccess(origin))
+        XCTAssertEqual(vault.savedUnit(origin), unit)
+        await model.remove(origin, forget: true)
+        XCTAssertNil(vault.savedUnit(origin))
+    }
+
     func testPluginSnapshotOnlyForSelectedAdministrator() async throws {
         let model = await login(remember: false)
         let sample = try await model.readPlugins()

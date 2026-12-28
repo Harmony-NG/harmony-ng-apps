@@ -351,7 +351,7 @@ func startFixture(_ scenario: String) throws -> (Process, Int) {
   let s = Session(ephemeral: true, fixturePort: q)
   defer { s.leave() }
   let old = try HubClient(address: first)
-  try await old.login(username: "alex", password: "demo")
+  try await old.login(username: "alex", password: "demo", to: HubPeer(unit: nil))
   try await s.reload(old)
   s.api = old
   s.address = first

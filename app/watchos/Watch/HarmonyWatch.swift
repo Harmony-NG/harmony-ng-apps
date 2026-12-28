@@ -75,11 +75,12 @@ extension WatchSession {
             let address = login ? "http://127.0.0.1:18290" : "http://127.0.0.1:18289"
             if args.contains("-resetFixture") {
                 store.defaults.removePersistentDomain(forName: suite)
-                try? store.keychain.remove(address)
+                try? store.keychain.forgetLocal(address)
                 if !args.contains("-emptyFixture") {
                     store.record(origin: address, name: "Living Room", reopen: !login)
                 }
             }
+            if args.contains("-otherHub") { store.keychain.bind("12345678901234-123456", to: address) }
             return WatchSession(access: store)
         }
         // Launching the unit test host must never reconnect a simulator's real Hub.

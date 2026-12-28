@@ -20,6 +20,8 @@ final class WatchSession {
     private(set) var recent: [String]
     private(set) var origin = ""
     private(set) var needsLogin = false
+    /// Why the last sign-in stopped before it was safe.
+    private(set) var doubt: HubDoubt?
     private(set) var signedIn = false
     private(set) var remembered = false
     private(set) var busy = false
@@ -95,7 +97,8 @@ final class WatchSession {
         if let last = access.last, recent.contains(last) { await connect(last) }
     }
 
-    func connect(_ address: String, login: HubLogin? = nil, remember: Bool = false) async {
+    func connect(_ address: String, login: HubLogin? = nil, remember: Bool = false,
+                 accepting accepted: HubDoubt? = nil) async {
         guard !busy, client == nil else { return }
         if let login {
             guard needsLogin, origin == address, login.isComplete else { return }
@@ -103,6 +106,7 @@ final class WatchSession {
         accessGeneration += 1
         busy = true
         message = nil
+        doubt = nil
         defer { busy = false }
         var restoring = false
         var restoredUnit: String?
@@ -110,7 +114,8 @@ final class WatchSession {
             let api = try access.client(for: address)
             origin = api.origin.absoluteString
             if let login {
-                try await api.login(username: login.username, password: login.password)
+                try await api.login(username: login.username, password: login.password,
+                                    to: HubPeer(unit: access.keychain.savedUnit(origin), accepting: accepted))
             } else if let stored = try await access.keychain.candidate(for: api.origin) {
                 restoring = true
                 restoredUnit = stored.unitID
@@ -125,7 +130,7 @@ final class WatchSession {
                 throw error
             }
 
-            if let restoredUnit { access.keychain.bind(restoredUnit, to: origin) }
+            if let unit = login == nil ? restoredUnit : status.identity { access.keychain.bind(unit, to: origin) }
             remembered = restoring
             if remember && login != nil {
                 let result = await access.remember(api, admin: status.isAdmin, unit: status.identity)
@@ -156,6 +161,8 @@ final class WatchSession {
             } else if login != nil {
                 message = "Check your Hub username and password."
             }
+        } catch HubError.doubtful(let found) {
+            doubt = found
         } catch {
             message = Self.explain(error)
         }
@@ -373,7 +380,7 @@ final class WatchSession {
         let temporary = signedIn && !remembered
         invalidate()
         do {
-            message = try await access.revoke(address)
+            message = try await access.revoke(address, forget: forget)
             if temporary {
                 do { try await old?.logout() }
                 catch { message = "Signed out on this watch. The Hub couldn’t confirm ending the temporary session." }
@@ -401,6 +408,7 @@ final class WatchSession {
         checking = false
         offline = false
         needsLogin = false
+        doubt = nil
     }
 
     private func handle(_ error: Error, from api: HubClient, silent: Bool = false) {

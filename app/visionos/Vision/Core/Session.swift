@@ -8,6 +8,8 @@ protocol AccessVault {
     func save(_ grant: HubAccess, at origin: String) throws
     func localAccess(_ origin: String) throws -> HubAccess?
     func removeLocal(_ origin: String) throws
+    func savedUnit(_ origin: String) -> String?
+    func forgetLocal(_ origin: String) throws
     func read(_ origin: String) throws -> HubAccess?
     func add(_ access: HubAccess, for origin: String) throws
     func remove(_ origin: String) throws
@@ -18,6 +20,8 @@ extension AccessVault {
     func save(_ grant: HubAccess, at origin: String) throws { try add(grant, for: origin) }
     func localAccess(_ origin: String) throws -> HubAccess? { try read(origin) }
     func removeLocal(_ origin: String) throws { try remove(origin) }
+    func savedUnit(_ origin: String) -> String? { nil }
+    func forgetLocal(_ origin: String) throws { try removeLocal(origin) }
 }
 extension HubKeychain: AccessVault {}
 
@@ -31,6 +35,8 @@ final class Session: ObservableObject {
     @Published var device: Device?
     @Published private(set) var status: HubStatus?
     @Published private(set) var needsLogin = false
+    /// Why the last sign-in stopped before it was safe.
+    @Published private(set) var doubt: HubDoubt?
     @Published private(set) var working = false
     @Published private(set) var recent: [String]
     @Published private(set) var activities: [Activity] = []
@@ -81,9 +87,10 @@ final class Session: ObservableObject {
     func forget(_ address: String) {
         guard !working else { return }
         do {
-            if let saved = try vault.localAccess(address) {
-                let api = try HubClient(address: address, session: transport)
-                try vault.removeLocal(address)
+            let saved = try vault.localAccess(address)
+            let api = try HubClient(address: address, session: transport)
+            try vault.forgetLocal(address)
+            if let saved {
                 if origin == address { leave() }
                 working = true
                 Task {
@@ -111,9 +118,9 @@ final class Session: ObservableObject {
         } catch { problem = HubError.message(for: error) }
     }
 
-    func login(_ username: String, _ password: String, remember: Bool = false) {
+    func login(_ username: String, _ password: String, remember: Bool = false, accepting doubt: HubDoubt? = nil) {
         guard needsLogin else { return }
-        load(credentials: (username, password), remember: remember)
+        load(credentials: (username, password), remember: remember, accepting: doubt)
     }
 
     // Optional capabilities can be missing, but a rejected grant ends the session.
@@ -123,9 +130,11 @@ final class Session: ObservableObject {
         catch { return nil }
     }
 
-    func load(credentials: (String, String)? = nil, restore: Bool = false, remember: Bool = false) {
+    func load(credentials: (String, String)? = nil, restore: Bool = false, remember: Bool = false,
+              accepting accepted: HubDoubt? = nil) {
         guard let client, !working else { return }
         working = true
+        doubt = nil
         revision += 1
         Task {
             defer { if self.client === client { working = false } }
@@ -138,14 +147,16 @@ final class Session: ObservableObject {
                     await client.resumeSession(token: grant.token, unitID: grant.unitID)
                 }
                 if let (name, password) = credentials {
-                    try await client.login(username: name, password: password)
+                    try await client.login(username: name, password: password,
+                                           to: HubPeer(unit: vault.savedUnit(client.origin.absoluteString),
+                                                       accepting: accepted))
                 }
                 var info = try await client.status(includeLegacyRAM: true)
                 let list = try await client.activities()
                 let inventory = try await client.devices()
                 let state = try await client.currentActivity()
                 guard self.client === client else { return }
-                if let restoredUnit { vault.bind(restoredUnit, to: origin) }
+                if let unit = credentials == nil ? restoredUnit : info.identity { vault.bind(unit, to: origin) }
                 if credentials != nil && remember {
                     do {
                         let issued = try await client.createDeviceToken(name: "Harmony-NG · Vision Pro", isAdmin: info.isAdmin)
@@ -206,6 +217,8 @@ final class Session: ObservableObject {
                     needsLogin = true
                     status = nil
                     if credentials != nil { problem = "Check your Hub username and password." }
+                } else if case .doubtful(let found) = error as? HubError {
+                    doubt = found
                 } else {
                     if credentials != nil && !remembered { try? await client.logout() }
                     if self.client === client {
@@ -237,6 +250,7 @@ final class Session: ObservableObject {
         working = false
         pairing = false
         needsLogin = false
+        doubt = nil
         offline = false
         panel = .activities
         revision += 1
