@@ -176,7 +176,7 @@ impl Setup {
         } else if issue.is_some() || cfg!(target_os = "android") {
             format!("Hub {current}  ·  Setup includes {version}")
         } else {
-            format!("{}  ·  {}  →  avias8 {}", info.address, current, version)
+            format!("{}  ·  {}  →  Harmony-NG {}", info.address, current, version)
         };
         let mut body = div().flex().flex_col().gap_2();
         if let Some(name) = self.selected_hub_name(Flow::Update, &info.address) {
@@ -253,7 +253,7 @@ impl Setup {
             } else if issue.is_some() {
                 "Check Hub compatibility"
             } else {
-                "Upgrade to Harmony-NG by avias8"
+                "Upgrade to Harmony-NG"
             },
             if current_stable {
                 "Your Hub reports the same version as the latest signed release.".to_owned()
@@ -709,7 +709,7 @@ impl Setup {
         let version = g.target.online.as_ref().map_or(install::preview_version(),|o|o.release.version());
         let chip = status_chip(
             theme::live(),
-            &format!("avias8 {} verified  ·  {}", version, g.target.address),
+            &format!("Harmony-NG {} verified  ·  {}", version, g.target.address),
             false,
         );
         let body = div().flex().flex_col().gap_3().child(chip);
@@ -738,7 +738,7 @@ impl Setup {
                                 "upgrade-usb",
                                 "Touchscreen with Harmony-NG",
                                 if cfg!(target_os = "android") {
-                                    format!("Back up and install avias8 {} over USB Ethernet with your existing owner key.", install::remote_version())
+                                    format!("Back up and install Harmony-NG {} over USB Ethernet with your existing owner key.", install::remote_version())
                                 } else {
                                     "Check for signed stable touchscreen firmware over USB. Use the computer with the remote owner key.".to_owned()
                                 },

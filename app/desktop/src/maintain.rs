@@ -956,7 +956,7 @@ pub(crate) fn verified_session(target: &Target) -> Result<ssh::Session, Stop> {
         )
         .map_err(|e| install::ssh_stop(&e))?;
     if !report.success() || !fork_files_match(&report.stdout_text(), target.online.as_ref()) {
-        return Err(Stop::new("Couldn’t verify the avias8 release",
+        return Err(Stop::new("Couldn’t verify the Harmony-NG release",
             "The Hub answered, but Setup couldn’t confirm both Hub and radio files. Your local backup is preserved."));
     }
     Ok(session)
@@ -1943,21 +1943,21 @@ mod tests {
 
     #[test]
     fn stable_upgrade_respects_platform_and_downgrade_guards() {
-        assert_eq!(upgrade_route("v4", "4.0.2", "4.1.2", false), Some(true));
-        assert_eq!(upgrade_route("v4", "4.0.5", "4.1.2", false), Some(true));
+        assert_eq!(upgrade_route("v4", "4.0.0", "4.1.2", false), Some(true));
+        assert_eq!(upgrade_route("v4", "4.0.1", "4.1.2", false), Some(true));
         assert_eq!(
             upgrade_route("v4-time64", "4.0.9", "4.1.2", false),
             Some(false)
         );
-        assert_eq!(upgrade_route("v4", "4.0.5", "4.1.2", true), Some(false));
+        assert_eq!(upgrade_route("v4", "4.0.1", "4.1.2", true), Some(false));
         assert_eq!(upgrade_route("v4", "4.0.6", "4.1.2", false), Some(false));
         assert!(cache_path("/tmp/setup-files.aB3Def"));
         assert!(!cache_path("/tmp/setup-files.abc/.."));
         assert!(!cache_path("/tmp/setup-files.abc'de"));
-        assert_eq!(upgrade_route("v4", "4.0.2", "4.1.2", true), Some(true));
+        assert_eq!(upgrade_route("v4", "4.0.0", "4.1.2", true), Some(true));
         for (platform, current) in [
             ("v4", "4.0.9"),
-            ("unknown", "4.0.5"),
+            ("unknown", "4.0.1"),
             ("v4", "3.9.9"),
             ("v4-time64", "4.1.2"),
             ("v4-time64", "4.1.3"),

@@ -1743,7 +1743,7 @@ mod tests {
         assert!(verify_version(Some(version), version).is_ok());
         assert!(verify_version(Some(&format!("v{version}")), version).is_ok());
         assert!(verify_version(Some("4.0.0"), version).is_err());
-        assert!(verify_version(Some("4.0.1"), version).is_err());
+        assert!(verify_version(Some("4.0.2"), version).is_err());
         assert!(verify_version(None, version).is_err());
     }
 

@@ -16,17 +16,17 @@ RUNTIME = f"setup-runtime-v{setup.HUB_VERSION}.zip"
 REMOTE = "remote.zip"
 # The touchscreen package has its own version and digest. A newer Hub release never changes it.
 REMOTE_VERSION = setup.REMOTE_VERSION
-REMOTE_SHA = "637e7b8bc8f23dbbf69ef1a272ec6538af66eebc087c5e259099d98a07550bc7"
-REMOTE_TAG = f"remote-v{REMOTE_VERSION}-kernel6-beta.1"
+REMOTE_SHA = "283824d459c2383c88eac331c36b603154d8d1a23ac45f5a89977ccf157df231"
+REMOTE_TAG = f"v{REMOTE_VERSION}"
 REMOTE_URL = (
-    f"https://github.com/avias8/harmony-ng/releases/download/{REMOTE_TAG}/"
+    f"https://github.com/Harmony-NG/harmony-ng/releases/download/{REMOTE_TAG}/"
     f"harmony-remote-v{REMOTE_VERSION}.zip"
 )
 
 # What `compose` reads: a reviewed Hub archive with the kernel, root file system and recovery
 # tools, and the signed Hub update whose programs replace the ones in it.
-BASE = "harmony-hub-v4.0.2.zip"
-BASE_SHA = "b5f837ded4f04d8d2ac54fc436016550e70a5eaef80efd51a1a952fad08e9b57"
+BASE = "harmony-hub-v4.0.1.zip"
+BASE_SHA = "2d0eca308c51bbb5ee2f5d082dce8faa16c50217a57e92969847b56e74b90ec1"
 UPDATE = "hub_ota.tar.gz"
 KEPT = ("kernel6/", "tools/", "deploy_hub.py")
 # The update keeps these in other folders than the Hub archive does.
@@ -82,7 +82,8 @@ def unpack_remote(data, destination):
 def release_keys():
     """The Ed25519 keys a Hub accepts for a release, from the firmware source."""
     source = (setup.DESKTOP.parents[1] / "support/core/ota_keys.h").read_text("utf8")
-    line = re.search(r"#define OTA_RELEASE_PUBKEYS (.*)", source).group(1)
+    joined = re.sub(r"\\\r?\n", " ", source)
+    line = re.search(r"#define OTA_RELEASE_PUBKEYS\s+(.*)", joined).group(1)
     return [bytes(int(byte, 16) for byte in re.findall(r"0x([0-9a-fA-F]{2})", key))
             for key in re.findall(r"\{([^}]*)\}", line)]
 

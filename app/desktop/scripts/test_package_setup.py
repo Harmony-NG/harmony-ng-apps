@@ -134,7 +134,7 @@ class PairedReleaseTests(unittest.TestCase):
             import cryptography  # noqa: F401
         except ImportError:
             self.skipTest("cryptography is needed to prepare a release, not to build one")
-        self.assertEqual([len(key) for key in runtime.release_keys()], [32])
+        self.assertEqual([len(key) for key in runtime.release_keys()], [32, 32])
         cases = (({}, None), ({"sign": False}, "not signed"), ({"version": "4.0.4"}, "Expected the Hub"),
                  ({"names": ("../escape",)}, "Unexpected update entry"))
         for options, error in cases:
