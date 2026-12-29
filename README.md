@@ -3,10 +3,10 @@
 Official client apps for [Harmony-NG](https://github.com/Harmony-NG/harmony-ng), the open firmware for Logitech Harmony Hubs and remotes.
 
 > [!WARNING]
-> **These are not official releases yet.** Setup installs firmware from the avias8 fork, not the
-> official firmware. After that, the Hub only accepts updates signed with the fork's key, so official
-> updates stop. Setup offers this on Hubs that run the official 4.x firmware too.
-> [What is still to do](docs/NATIVE_APPS.md#still-to-do) before a release.
+> **These apps are in development, and there is no official release yet.** Do not use their Setup on
+> your Hub: it does not install the official firmware yet, and the Hub then stops getting official
+> updates. This also goes for a Hub that runs the official firmware already. To install or update
+> Harmony-NG, use the [official installer](https://github.com/Harmony-NG/harmony-ng/releases).
 
 This repository holds the apps built with [GPUI](https://gpui.rs/) and SwiftUI:
 
