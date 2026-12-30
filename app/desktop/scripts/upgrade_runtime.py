@@ -16,19 +16,14 @@ RUNTIME = f"setup-runtime-v{setup.HUB_VERSION}.zip"
 REMOTE = "remote.zip"
 # The touchscreen package has its own version and digest. A newer Hub release never changes it.
 REMOTE_VERSION = setup.REMOTE_VERSION
-REMOTE_SHA = "637e7b8bc8f23dbbf69ef1a272ec6538af66eebc087c5e259099d98a07550bc7"
-REMOTE_TAG = f"remote-v{REMOTE_VERSION}-kernel6-beta.1"
+REMOTE_SHA = "3859be9e121096881bd1ceedc966677143cb6f22a281125679cc1c374864f8a9"
+REMOTE_TAG = f"v{REMOTE_VERSION}"
 REMOTE_URL = (
-    f"https://github.com/avias8/harmony-ng/releases/download/{REMOTE_TAG}/"
+    f"https://github.com/Harmony-NG/harmony-ng/releases/download/{REMOTE_TAG}/"
     f"harmony-remote-v{REMOTE_VERSION}.zip"
 )
 
-# What `compose` reads: a reviewed Hub archive with the kernel, root file system and recovery
-# tools, and the signed Hub update whose programs replace the ones in it.
-BASE = "harmony-hub-v4.0.2.zip"
-BASE_SHA = "b5f837ded4f04d8d2ac54fc436016550e70a5eaef80efd51a1a952fad08e9b57"
 UPDATE = "hub_ota.tar.gz"
-KEPT = ("kernel6/", "tools/", "deploy_hub.py")
 # The update keeps these in other folders than the Hub archive does.
 MOVED = {"lib/libbearssl.so.0": "bin/libbearssl.so.0", "scripts/platform": "bin/platform"}
 # Names hub_util is also started by.
@@ -82,73 +77,10 @@ def unpack_remote(data, destination):
 def release_keys():
     """The Ed25519 keys a Hub accepts for a release, from the firmware source."""
     source = (setup.DESKTOP.parents[1] / "support/core/ota_keys.h").read_text("utf8")
-    line = re.search(r"#define OTA_RELEASE_PUBKEYS (.*)", source).group(1)
+    joined = re.sub(r"\\\r?\n", " ", source)
+    line = re.search(r"#define OTA_RELEASE_PUBKEYS\s+(.*)", joined).group(1)
     return [bytes(int(byte, 16) for byte in re.findall(r"0x([0-9a-fA-F]{2})", key))
             for key in re.findall(r"\{([^}]*)\}", line)]
-
-
-def signed_update(source):
-    """The files of the Hub update, once the release key, version and digest are confirmed."""
-    from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-    manifest = (source / "manifest.json").read_bytes()
-    signature = bytes.fromhex((source / "manifest.json.sig").read_text("ascii").strip())
-    for key in release_keys():
-        try:
-            Ed25519PublicKey.from_public_bytes(key).verify(signature, manifest)
-            break
-        except InvalidSignature:
-            continue
-    else:
-        raise ValueError("The Hub update is not signed by the release key")
-    review = json.loads(manifest)
-    data = (source / UPDATE).read_bytes()
-    if review["version"] != setup.HUB_VERSION or review["platform"] != "v4":
-        raise ValueError(f"Expected the Hub {setup.HUB_VERSION} update for v4")
-    if sha256(data).hexdigest() != review["files"][UPDATE]["sha256"]:
-        raise ValueError("The Hub update does not match its signed manifest")
-    files = {}
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        for entry in archive:
-            if entry.isdir():
-                continue
-            name = entry.name.removeprefix("./")
-            if name in UTIL_COPIES and not entry.isfile() and entry.linkname.endswith("hub_util"):
-                continue
-            if not entry.isfile() or PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts:
-                raise ValueError(f"Unexpected update entry {entry.name}")
-            files[MOVED.get(name, name)] = archive.extractfile(entry).read()
-    for name in UTIL_COPIES:
-        files[name] = files["bin/hub_util"]
-    return files
-
-
-def compose(source, output):
-    """The Hub archive of a release published as an update only. Prints the digest to review."""
-    base = (source / BASE).read_bytes()
-    if sha256(base).hexdigest() != BASE_SHA:
-        raise ValueError("The base Hub archive does not match the reviewed one")
-    files = signed_update(source)
-    with zipfile.ZipFile(io.BytesIO(base)) as archive:
-        for name in archive.namelist():
-            if name.startswith(KEPT) and not name.endswith("/"):
-                if name in files:
-                    raise ValueError(f"The update replaces {name}. Review it first")
-                files[name] = archive.read(name)
-    if files["VERSION"].decode("ascii").strip() != setup.HUB_VERSION:
-        raise ValueError("Incorrect Hub version")
-    data = io.BytesIO()
-    with zipfile.ZipFile(data, "w") as result:
-        for name in sorted(files):
-            result.writestr(zipfile.ZipInfo(name), files[name], zipfile.ZIP_DEFLATED)
-    output.mkdir(exist_ok=True, parents=True)
-    name = f"harmony-hub-v{setup.HUB_VERSION}.zip"
-    (output / name).write_bytes(data.getvalue())
-    (output / "hub-files.json").write_text(
-        json.dumps({name: sha256(value).hexdigest() for name, value in sorted(files.items())}, indent=2)
-        + "\n", encoding="utf8", newline="\n")
-    print(sha256(data.getvalue()).hexdigest(), name)
 
 
 def prepare(source, output):
@@ -160,8 +92,12 @@ def prepare(source, output):
     data = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(hub)) as source_zip, zipfile.ZipFile(data, "w") as result:
         for name in sorted(pins()):
-            result.writestr(zipfile.ZipInfo(name), source_zip.read(name), zipfile.ZIP_DEFLATED)
-        result.writestr(zipfile.ZipInfo(REMOTE), handset)
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3
+            result.writestr(entry, source_zip.read(name), zipfile.ZIP_DEFLATED)
+        entry = zipfile.ZipInfo(REMOTE)
+        entry.create_system = 3
+        result.writestr(entry, handset)
     verify(data.getvalue())
     output.mkdir(exist_ok=True, parents=True)
     (output / RUNTIME).write_bytes(data.getvalue())
@@ -195,7 +131,7 @@ def verify(data, destination=None, remote_destination=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["compose", "prepare", "package"])
+    parser.add_argument("command", choices=["prepare", "package"])
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     profile = parser.add_mutually_exclusive_group()
@@ -208,8 +144,6 @@ if __name__ == "__main__":
         parser.error("A Setup profile applies to packaging only")
     if args.command == "prepare":
         prepare(args.source, args.output)
-    elif args.command == "compose":
-        compose(args.source, args.output)
     else:
         runtime = (args.source / RUNTIME).read_bytes()
         setup.package(args.output.resolve(), runtime, upgrade_input=verify, owner_setup=args.owner_setup,

@@ -176,7 +176,7 @@ impl Setup {
         } else if issue.is_some() || cfg!(target_os = "android") {
             format!("Hub {current}  ·  Setup includes {version}")
         } else {
-            format!("{}  ·  {}  →  avias8 {}", info.address, current, version)
+            format!("{}  ·  {}  →  Harmony-NG {}", info.address, current, version)
         };
         let mut body = div().flex().flex_col().gap_2();
         if let Some(name) = self.selected_hub_name(Flow::Update, &info.address) {
@@ -253,7 +253,7 @@ impl Setup {
             } else if issue.is_some() {
                 "Check Hub compatibility"
             } else {
-                "Upgrade to Harmony-NG by avias8"
+                "Upgrade to Harmony-NG"
             },
             if current_stable {
                 "Your Hub reports the same version as the latest signed release.".to_owned()
@@ -261,12 +261,10 @@ impl Setup {
                 format!("Selected Hub · {}", info.address)
             } else {
                 match info.online.as_ref() {
-                    Some(_) if cfg!(desktop_owner) && info.address=="192.168.7.1" =>
-                        format!("This computer downloads and verifies signed {version}, then sends it through USB. Keep the Hub connected through restart. No Hub Wi-Fi needed."),
                     Some(o) if o.bridge => format!("Setup installs {} first, then the Hub downloads signed stable {version}. Keep it online through both restarts.",install::preview_version()),
                     Some(_) => format!("The Hub will download and verify signed stable {version}. Plugins may pause briefly. Keep the Hub online through restart."),
                     None if self.backend != crate::detect::Backend::Simulated && !cfg!(target_os = "android") =>
-                        format!("Latest release unconfirmed. Offline files install {version} only. Reconnect and select the Hub again to check for updates."),
+                        format!("Installs official Harmony-NG {version} (signed by the official release key) from the verified files included with Setup. Hubs on another build switch to official updates."),
                     None => "Using the verified files included with Setup.".to_owned(),
                 }
             },
@@ -296,8 +294,8 @@ impl Setup {
                             }))
                             .into_any_element()
                     } else if newer && info.stable_version.is_none() {
-                        primary_button("check-release", "Check again", true, cx, |this, _, cx| {
-                            this.review_update_again(cx);
+                        primary_button("close-review", "Back to start", true, cx, |this, _, cx| {
+                            this.go_start(cx);
                         }).into_any_element()
                     } else if issue.is_some() {
                         primary_button("close-review", "Back to start", true, cx, |this, _, cx| {
@@ -709,7 +707,7 @@ impl Setup {
         let version = g.target.online.as_ref().map_or(install::preview_version(),|o|o.release.version());
         let chip = status_chip(
             theme::live(),
-            &format!("avias8 {} verified  ·  {}", version, g.target.address),
+            &format!("Harmony-NG {} verified  ·  {}", version, g.target.address),
             false,
         );
         let body = div().flex().flex_col().gap_3().child(chip);
@@ -738,9 +736,9 @@ impl Setup {
                                 "upgrade-usb",
                                 "Touchscreen with Harmony-NG",
                                 if cfg!(target_os = "android") {
-                                    format!("Back up and install avias8 {} over USB Ethernet with your existing owner key.", install::remote_version())
+                                    format!("Back up and install Harmony-NG {} over USB Ethernet with your existing owner key.", install::remote_version())
                                 } else {
-                                    "Check for signed stable touchscreen firmware over USB. Use the computer with the remote owner key.".to_owned()
+                                    "Updates touchscreen software over USB using the verified official files included with Setup. Use the computer with the remote owner key.".to_owned()
                                 },
                                 cx,
                                 |this, _, cx| this.open_handset(cx),
@@ -789,6 +787,7 @@ mod tests {
             version: Some("4.0.0".into()),
             health: None,
             no_room: None,
+            kpkg_wanted: Vec::new(),
         };
         let mut result = install::check_simulated(address).installed.unwrap();
         let mut guide = Guide::new(&info, &result).unwrap();

@@ -1434,7 +1434,7 @@ impl Setup {
                 let checkpoint = if demo {
                     format!("Sample data from the simulated Hub at {address}. Stop here to keep the backup.")
                 } else if cfg!(desktop_owner) && saved.selected.target.lan_model == Some("Pro 2400") {
-                    format!("Settings saved for {address}. Continue to download signed Harmony-NG {} on this computer and install it over Ethernet. Keep the Hub powered.", hng_core::release::stable::PRO_VERSION)
+                    format!("Settings saved for {address}. Pro 2400 installation over Ethernet currently requires the official installer from github.com/Harmony-NG/harmony-ng/releases (official {}).", install::preview_version())
                 } else {
                     format!("Settings saved for {address}. Stop here to keep the backup, or continue to replace the Hub firmware. Keep the Hub powered.")
                 };

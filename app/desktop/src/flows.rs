@@ -1471,7 +1471,7 @@ impl Setup {
             } else if USB_PICKER && looking {
                 "Keep your Hub connected while Setup checks your access.".into()
             } else if USB_PICKER && flow == Flow::Update {
-                "USB uses this computer’s internet connection. You’ll review the update before anything is installed.".into()
+                "Uses the verified official Harmony-NG files included with Setup. You’ll review the update before anything is installed.".into()
             } else if cfg!(desktop_owner) {
                 "Choose a connected USB Hub or a Hub on your local network.".into()
             } else if flow == Flow::Update {

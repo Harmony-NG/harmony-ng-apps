@@ -29,7 +29,8 @@ function Test-HngInventory([IO.Compression.ZipArchive]$Archive, [string]$File, [
         $verified[$name] = $pins[$name]
     }
     if ($Additional -and !$Archive.GetEntry($Additional)) { throw "Missing $Additional" }
-    if ($Archive.Entries.Count -ne ($verified.Count + [int][bool]$Additional)) {
+    $counted = @($Archive.Entries | Where-Object { !$_.FullName.EndsWith('/') -and !$_.FullName.EndsWith('.py') }).Count
+    if ($counted -ne ($verified.Count + [int][bool]$Additional)) {
         throw 'Unexpected or duplicate runtime files'
     }
     return $verified
@@ -121,7 +122,8 @@ try {
     if ($DesktopRuntime) {
         $pins = '../desktop/assets'
         $version = (Get-Content "$pins/hub-version.txt" -Raw).Trim()
-        if ($version -ne '4.0.5') { throw 'Review the new desktop runtime and its digests first.' }
+        $remoteVersion = (Get-Content "$pins/remote-version.txt" -Raw).Trim()
+        if ($version -ne '4.1.3') { throw 'Review the new desktop runtime and its digests first.' }
         $review = Get-Content 'firmware/desktop.json' -Raw | ConvertFrom-Json
     } else {
         $pins = 'firmware/v4.0.3'
@@ -138,23 +140,34 @@ try {
         throw 'Invalid firmware review record.'
     }
     if (!$Runtime) {
+        if (!$DesktopRuntime) {
+            throw "Supply -Runtime pointing to the reviewed setup-runtime-v$version.zip archive."
+        }
         $Runtime = "target/setup-runtime-v$version.zip"
         if (!(Test-Path -LiteralPath $Runtime)) {
             New-Item -ItemType Directory -Path target -Force | Out-Null
-            $part = "$Runtime.$([Guid]::NewGuid().ToString('N')).partial"
+            $rawDir = Join-Path $PWD "target/raw-runtime.$([Guid]::NewGuid().ToString('N'))"
+            $outDir = Join-Path $PWD "target/out-runtime.$([Guid]::NewGuid().ToString('N'))"
+            New-Item -ItemType Directory -Path $rawDir -Force | Out-Null
+            New-Item -ItemType Directory -Path $outDir -Force | Out-Null
             try {
-                Write-Host "Downloading Setup runtime $version from avias8/harmony-ng"
-                Invoke-WebRequest "https://github.com/avias8/harmony-ng/releases/download/setup-runtime-v$version/setup-runtime-v$version.zip" -OutFile $part
-                if ((Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $expected) {
+                Write-Host "Downloading official Hub $version and Remote $remoteVersion from Harmony-NG/harmony-ng"
+                Invoke-WebRequest "https://github.com/Harmony-NG/harmony-ng/releases/download/v$version/harmony-hub-v$version.zip" -OutFile "$rawDir/harmony-hub-v$version.zip"
+                Invoke-WebRequest "https://github.com/Harmony-NG/harmony-ng/releases/download/v$remoteVersion/harmony-remote-v$remoteVersion.zip" -OutFile "$rawDir/harmony-remote-v$remoteVersion.zip"
+                python ../desktop/scripts/upgrade_runtime.py prepare --source $rawDir --output $outDir
+                if ($LASTEXITCODE -ne 0) { throw "Failed to prepare Setup runtime $version." }
+                $prepared = "$outDir/setup-runtime-v$version.zip"
+                if ((Get-FileHash -LiteralPath $prepared -Algorithm SHA256).Hash -ne $expected) {
                     throw "Unexpected Setup runtime SHA-256. Refusing to cache it."
                 }
                 # Never overwrite a file supplied concurrently by another build.
-                try { [IO.File]::Move((Resolve-Path -LiteralPath $part).Path, (Join-Path $PWD $Runtime)) }
+                try { [IO.File]::Move($prepared, (Join-Path $PWD $Runtime)) }
                 catch [IO.IOException] {
                     if (!(Test-Path -LiteralPath $Runtime -PathType Leaf)) { throw }
                 }
             } finally {
-                if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part }
+                if (Test-Path -LiteralPath $rawDir) { Remove-Item -LiteralPath $rawDir -Recurse -Force }
+                if (Test-Path -LiteralPath $outDir) { Remove-Item -LiteralPath $outDir -Recurse -Force }
             }
         }
     }

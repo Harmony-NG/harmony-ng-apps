@@ -7,7 +7,7 @@
 #     --full                       Factory Hub and touchscreen installation too (default: owner key only)
 #     --output <dir>               Destination directory for ZIP + .sha256 (default: app/desktop/dist)
 #     --runtime <dir>              Directory holding setup-runtime-v<HUB_VERSION>.zip
-#                                  (default: download from setup-runtime-v<HUB_VERSION> release via gh)
+#                                  (default: download official Hub and Remote ZIPs from Harmony-NG/harmony-ng and run upgrade_runtime.py prepare)
 #     --notarize <profile>         Submit each ZIP to xcrun notarytool with this keychain profile
 #
 # Environment variables:
@@ -54,17 +54,27 @@ fi
 
 VERSION=$("$PYTHON" -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path(r"'"$DESKTOP_DIR/Cargo.toml"'").read_text("utf8"))["package"]["version"])')
 HUB_VERSION=$(tr -d '[:space:]' < "$DESKTOP_DIR/assets/hub-version.txt")
+REMOTE_VERSION=$(tr -d '[:space:]' < "$DESKTOP_DIR/assets/remote-version.txt")
 RUNTIME_ZIP="setup-runtime-v${HUB_VERSION}.zip"
 
 if [ -z "$RUNTIME_DIR" ]; then
   RUNTIME_DIR="$DESKTOP_DIR/target/runtime-inputs"
   mkdir -p "$RUNTIME_DIR"
   if [ ! -f "$RUNTIME_DIR/$RUNTIME_ZIP" ]; then
-    echo "==> Downloading $RUNTIME_ZIP from avias8/harmony-ng release setup-runtime-v${HUB_VERSION}..."
-    gh release download "setup-runtime-v${HUB_VERSION}" \
-      --repo avias8/harmony-ng \
-      --pattern "$RUNTIME_ZIP" \
-      --dir "$RUNTIME_DIR"
+    RAW_DIR=$(mktemp -d "${TMPDIR:-/tmp}/hng-runtime.XXXXXX")
+    trap 'rm -rf "$RAW_DIR"' EXIT
+    echo "==> Downloading official Hub v${HUB_VERSION} and Remote v${REMOTE_VERSION} from Harmony-NG/harmony-ng..."
+    gh release download "v${HUB_VERSION}" \
+      --repo Harmony-NG/harmony-ng \
+      --pattern "harmony-hub-v${HUB_VERSION}.zip" \
+      --dir "$RAW_DIR"
+    gh release download "v${REMOTE_VERSION}" \
+      --repo Harmony-NG/harmony-ng \
+      --pattern "harmony-remote-v${REMOTE_VERSION}.zip" \
+      --dir "$RAW_DIR"
+    "$PYTHON" -B "$SCRIPT_DIR/upgrade_runtime.py" prepare \
+      --source "$RAW_DIR" \
+      --output "$RUNTIME_DIR"
   fi
 fi
 [ -f "$RUNTIME_DIR/$RUNTIME_ZIP" ] || { echo "Missing $RUNTIME_DIR/$RUNTIME_ZIP" >&2; exit 1; }

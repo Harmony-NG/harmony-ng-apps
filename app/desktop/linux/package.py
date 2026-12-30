@@ -2,6 +2,7 @@
 import argparse
 import gzip
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -19,7 +20,9 @@ ROOT = DESKTOP.parents[1]
 sys.path.insert(0, str(DESKTOP / "scripts"))
 import upgrade_runtime as runtime
 
-RUNTIME_SHA256 = "634695a711dd3b6631ff89949b11971f04b725103313887b3fe289a7ff73843b"
+RUNTIME_SHA256 = json.loads(
+    (DESKTOP.parent / "gpui-android/firmware/desktop.json").read_text("utf8")
+)["runtime_sha256"]
 NAMES = ("harmony-ng-setup", "harmony-ng-companion")
 VERSION = runtime.setup.VERSION + "~preview1-1"
 RULE = "70-harmony-ng.rules"

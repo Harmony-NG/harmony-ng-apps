@@ -19,9 +19,9 @@ RELEASE = DESKTOP / "target/release"
 VERSION = tomllib.loads((DESKTOP / "Cargo.toml").read_text("utf8"))["package"]["version"]
 HUB_VERSION = (DESKTOP / "assets/hub-version.txt").read_text("ascii").strip()
 REMOTE_VERSION = (DESKTOP / "assets/remote-version.txt").read_text("ascii").strip()
-HUB_URL = (f"https://github.com/avias8/harmony-ng/releases/download/hub-v{HUB_VERSION}/"
+HUB_URL = (f"https://github.com/Harmony-NG/harmony-ng/releases/download/v{HUB_VERSION}/"
            f"harmony-hub-v{HUB_VERSION}.zip")
-HUB_SHA = "27ea55d037fbc636e817e7c10e71de4714d9bd983cd389b51cf02a2d3ecd3e35"
+HUB_SHA = "50a7fc3e189b24efc258bb55d0351822df126e1fa2ff1cea4a7eeb958c39e578"
 APP = "Harmony-NG Setup"
 MAC_EXE = Path(APP + ".app/Contents/MacOS/harmony-ng-setup")
 WIN_EXE = Path(APP + ".exe")
@@ -36,8 +36,8 @@ def unpack_hub(data, folder):
             path = PurePosixPath(entry.filename)
             if (path.is_absolute() or ".." in path.parts or "\\" in entry.filename
                     or ":" in entry.filename or stat.S_ISLNK(entry.external_attr >> 16)
-                    or path.parts[0] not in {"bin", "config", "kernel6", "scripts", "tools",
-                                             "www", "VERSION", "deploy_hub.py"}):
+                    or path.parts[0] not in {"bin", "config", "docs", "kernel6", "scripts", "tools",
+                                             "www", "LICENSE", "README.md", "VERSION", "deploy_hub.py"}):
                 raise ValueError(f"Unexpected Hub archive entry {entry.filename}")
             archive.extract(entry, folder)
     if (folder / "VERSION").read_text().strip() != HUB_VERSION:
@@ -118,9 +118,10 @@ def smoke_test(archive, work, name, mac, signing=None, upgrade_only=False, owner
 def upgrade_guide(label="Unsigned preview"):
     return (
         f"Harmony-NG Setup {VERSION} for Windows x64 | {label}\n"
-        f"Includes avias8 Hub software {HUB_VERSION} and touchscreen software {REMOTE_VERSION}.\n\n"
+        f"Includes Harmony-NG Hub software {HUB_VERSION} and touchscreen software {REMOTE_VERSION}.\n\n"
         "Only for existing Harmony-NG devices. This cannot convert Logitech firmware.\n"
-        "Use a spare v4 Hub on Harmony-NG 4.x no newer than the included update.\n"
+        "Use a spare v4-time64 Hub on Harmony-NG 4.x no newer than the included update.\n"
+        "32 MB Hubs on 4.0.1 to 4.1.1 need one install from a computer (online updates run out of RAM).\n"
         "This build has not been validated on hardware. Windows may warn about the\n"
         "unknown publisher. Check the ZIP checksum on GitHub before opening Setup.\n\n"
         "1. Extract the whole ZIP into a private, writable folder outside cloud sync.\n"
@@ -132,7 +133,7 @@ def upgrade_guide(label="Unsigned preview"):
         "5. For a touchscreen already on Harmony-NG, use its owner key and a USB\n"
         "   data cable. Companion and Smart Control need no USB firmware update.\n\n"
         "Keep Hub files/backups when moving or replacing this folder. Do not share backups.\n"
-        "For help or newer downloads visit https://github.com/avias8/harmony-ng/releases\n"
+        "For help or newer downloads visit https://github.com/Harmony-NG/harmony-ng/releases\n"
     )
 
 
@@ -169,7 +170,7 @@ def owner_guide(mac=False, target=None):
         "  Keep Harmony-NG Setup.app, Remote files and Hub files together.\n"
         "  Open Setup from the complete extracted folder, with a USB data cable."
         if mac else
-        f"Windows Setup build {mac_build()}. Pro 2400 owners with existing SSH access can use Ethernet.\n"
+        f"Windows Setup build {mac_build()}.\n"
         "  For USB use a standard Hub (skin 97 or 106) on Logitech firmware 4.15.600.\n"
         "  Windows may warn about the publisher. This build is unsigned.\n"
         "  Keep Harmony-NG Setup.exe, Remote files and Hub files together.\n"
@@ -198,8 +199,8 @@ USB or LAN
   Logitech USB Hub with owner access, or Update for an existing Harmony-NG Hub.
   For a missing Hub, choose Look again or Other connections to enter an address.
   Choose Manage for settings, activities, pairing and backups.
-  Choose Check for updates to review the version. A matching stable version
-  needs no update. Choose Done or Manage to continue without reinstalling.
+  Choose Check for updates to review the version included with Setup. A matching
+  version needs no update. Choose Done or Manage to continue without reinstalling.
   A Harmony-NG USB Hub needs its USB network adapter and a data cable.
   Connect only one. Confirm its fingerprint only on a trusted direct cable.
   After verification, Setup remembers the USB Hub for your user account.
@@ -207,25 +208,18 @@ USB or LAN
   Manage > Matter guides Apple Home, Google Home, Home Assistant and
   experimental Alexa pairing. Already paired? Choose Add another app.
   Get a temporary code from the current app. Keep your original pairing.
-  Keep this computer online for signed downloads. The USB Hub can stay off Wi-Fi.
+  Updates use the verified official files included with Setup.
   Leave the cable connected through verification after restart.
   Update remote offers USB updates and checks through a paired Hub.
 
 Pro 2400 over Ethernet
-  Keep the computer online. It downloads the signed 4.1.2 system and matching
-  programs. The compact image needs 2,972 KB including the safety margin.
-  Keep your original Python backups. To check a previous settings TAR, copy
-  golden_hub_backup.tar or stock_hub_backup_latest.tar beside {app}.
-  Choose Other connections, then Pro 2400 over LAN. Enter the IPv4 address and check
-  the owner files. Leave the serial blank for automatic detection or enter
-  it for an extra check. Setup requires the factory identity and model to match.
-  Select Check Pro 2400, Continue, then Verify owner access.
-  Go to step 2 below. Keep Ethernet connected throughout. Setup checks the
-  archive against the live Hub and saves a fresh copy if it cannot match it.
-  The separate six-part rollback backup must also finish before installation.
+  Pro 2400 over Ethernet currently requires the official installer from
+  https://github.com/Harmony-NG/harmony-ng/releases until official Pro 2400
+  support is wired into hng-core.
+  Keep your original Python backups for reference.
 """
     return f"""Harmony-NG Setup {VERSION} for {platform_label}
-Includes Hub software {HUB_VERSION} and touchscreen software {REMOTE_VERSION} from avias8.
+Includes Hub software {HUB_VERSION} and touchscreen software {REMOTE_VERSION} from Harmony-NG.
 
 Before you start
   A Logitech Hub must already accept your owner key over SSH.
@@ -258,10 +252,10 @@ Save the Logitech settings first
      Keep the Hub powered and this computer awake through installation.
 
 Already running Harmony-NG
-  Setup checks for signed stable Hub software. Older v4 Hubs
-  install {HUB_VERSION} first. For LAN updates keep the Hub online.
-  Setup checks touchscreen software separately when you check the remote.
-  Offline, Setup uses compatible included files and blocks downgrades.
+  Setup installs the official v4-time64 {HUB_VERSION} Hub files included with
+  Setup and blocks downgrades. For older v4 Hubs or USB kernel driver packages,
+  use the official installer from https://github.com/Harmony-NG/harmony-ng/releases.
+  Setup updates touchscreen software separately when you check the remote.
   This preview uses simulated backup tests. Hardware coverage is incomplete.
 
 Matter, plugins and remotes
@@ -277,7 +271,7 @@ Explore with sample data in a terminal in the extracted folder
   {demo} --preview
   Check for Simulated Hub. Use fictional details only.
 
-https://github.com/avias8/harmony-ng/releases
+https://github.com/Harmony-NG/harmony-ng/releases
 
 Image credits
   PS3 Bluetooth remote photo by Evan-Amos, public domain.
@@ -327,7 +321,7 @@ def unified_guide(mac=False, target=None):
         )
         demo = '"Harmony-NG Setup.exe"'
     return f"""Harmony-NG Setup {VERSION} for {platform_label}
-Includes Hub software {HUB_VERSION} and touchscreen software {REMOTE_VERSION} from avias8.
+Includes Hub software {HUB_VERSION} and touchscreen software {REMOTE_VERSION} from Harmony-NG.
 
 One Setup for every supported device
   Connect your device and open {app}. Setup automatically checks USB and LAN
@@ -337,8 +331,9 @@ One Setup for every supported device
     saves a verified backup ({show}), and installs Harmony-NG.
   - Previously rooted Logitech Hub: verifies existing owner access and resumes setup
     without overwriting your keys or backups.
-  - Existing Harmony-NG Hub: checks for signed updates over direct USB (no Hub Wi-Fi
-    needed) or over your local network.
+  - Existing Harmony-NG Hub: updates official v4-time64 firmware over direct USB
+    (no Hub Wi-Fi needed) or over your local network using the files included
+    with Setup.
   - Up-to-date Harmony-NG Hub: opens Manage directly for settings, backups and pairing.
   - Touchscreen remote (Elite, Ultimate, 950, Touch, Pro 2400): checks, backs up,
     and updates or installs firmware over USB.
@@ -355,16 +350,16 @@ Guided Matter setup
   home app. Review activities before pairing.
 
 Pro 2400 over Ethernet
-  Choose Other connections, then Pro 2400 over LAN. To check a previous settings
-  archive, place golden_hub_backup.tar or stock_hub_backup_latest.tar beside {app}.
-  Keep Ethernet connected throughout verification and installation.
+  Pro 2400 over Ethernet currently requires the official installer from
+  https://github.com/Harmony-NG/harmony-ng/releases until official Pro 2400
+  support is wired into hng-core.
 
 Explore with sample data in a terminal in the extracted folder
   {demo} --preview
   Optional preview states via HNG_DEMO: start-factory, start-older-stock,
   start-up-to-date, start-mixed.
 
-https://github.com/avias8/harmony-ng/releases
+https://github.com/Harmony-NG/harmony-ng/releases
 
 Image credits
   PS3 Bluetooth remote photo by Evan-Amos, public domain.
@@ -399,7 +394,7 @@ def full_guide(mac=True, notarized=False):
         driver = """
   Windows may list a converted remote as a USB Serial Device. Setup then asks
   for its network driver, USB Ethernet/RNDIS Gadget. Steps:
-  https://github.com/avias8/harmony-ng/blob/main/docs/RNDIS_AND_NETWORK_SETUP.md"""
+  https://github.com/Harmony-NG/harmony-ng/blob/main/docs/RNDIS_AND_NETWORK_SETUP.md"""
     return f"""Harmony-NG Setup {VERSION} for {title}
 {signed}
 
@@ -449,8 +444,8 @@ Not yet tested on hardware
 Keep every Hub files/backups folder when you move or replace this download.
 Never share keys, backups or pairing codes.
 
-Guide: https://github.com/avias8/harmony-ng/blob/main/docs/DESKTOP_SETUP_GUIDE.md
-Releases: https://github.com/avias8/harmony-ng/releases
+Guide: https://github.com/Harmony-NG/harmony-ng/blob/main/docs/FIRST_INSTALL_HUB.md
+Releases: https://github.com/Harmony-NG/harmony-ng/releases
 
 Image credits
   PS3 Bluetooth remote photo by Evan-Amos, public domain.
@@ -525,14 +520,14 @@ def package(output, data, *, signing=None, upgrade_input=None, owner_setup=False
         (root / "Start Here.txt").write_text(
             unified_guide(mac=mac, target=target) if unified_setup else full_guide(mac) if full else owner_guide(mac=mac, target=target) if owner_setup else upgrade_guide() if upgrade_input else (warning + upgrade_guide("Local test build")) if signing else warning + f"Harmony-NG Setup {VERSION} for {target}\nIncludes Hub {HUB_VERSION} and touchscreen {REMOTE_VERSION} (prerelease).\n\n"
             "Experimental firmware. Use a spare Hub. This build has not been tested on hardware.\n"
-            "Download future Setup versions from https://github.com/avias8/harmony-ng/releases\n"
-            "Hub and touchscreen updates use avias8 signing and download sources.\n"
+            "Download future Setup versions from https://github.com/Harmony-NG/harmony-ng/releases\n"
+            "Hub and touchscreen updates use official Harmony-NG signing and download sources.\n"
             "This local preview has no live update feed yet.\n\n"
             "Ultimate and other touchscreen remotes will not work until each remote runs Harmony-NG.\n"
             "Check each touchscreen remote before changing the Hub. The Hub install will not update it.\n"
             "Check remote reads the model and firmware without installing anything.\n"
             "Already running Harmony-NG? Choose Upgrade Harmony-NG over Wi-Fi on the PC with the\n"
-            "Hub owner key. Review the avias8 release, back up and upgrade, then set up Matter and\n"
+            "Hub owner key. Review the Harmony-NG release, back up and upgrade, then set up Matter and\n"
             "your remotes. Touchscreen updates require Harmony-NG and a USB data cable.\n"
             "Keep stock touchscreens and their Hubs on Logitech software. Stock conversion is\n"
             "unverified and changes a remote before backup. Older Logitech firmware is not\n"

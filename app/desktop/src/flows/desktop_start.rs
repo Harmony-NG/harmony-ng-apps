@@ -226,14 +226,9 @@ impl Setup {
                     } else {
                         None
                     };
-                    let stable_version = if backend == Backend::Usb {
-                        hng_core::release::stable::Stable::latest()
-                            .ok()
-                            .filter(|r| r.hub_ready())
-                            .map(|r| r.version().to_owned())
-                    } else {
-                        None
-                    };
+                    // Compare against the bundled official version so Hubs already on 4.1.3 show "Up to date".
+                    let stable_version: Option<String> =
+                        Some(install::preview_version().to_owned());
                     let remote = if backend == Backend::Usb && !cfg!(feature = "existing-hub") {
                         use hng_core::remote::usb_net::{detect_usb_state, UsbLinkState};
                         match detect_usb_state() {
