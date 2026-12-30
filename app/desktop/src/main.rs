@@ -1443,6 +1443,15 @@ impl Setup {
         if lan.probing {
             return;
         }
+        if self.backend != Backend::Simulated && model == "pro-2400" {
+            lan.error = Some(detect::LanProbeError {
+                title: "Use the official installer for Pro 2400 over Ethernet",
+                detail: "Setup does not yet finish Pro 2400 Ethernet installation using official Harmony-NG files. Use the official installer from github.com/Harmony-NG/harmony-ng/releases.".to_owned(),
+            });
+            self.lan_stock = None;
+            cx.notify();
+            return;
+        }
         let ip = lan.ip.read(cx).text().to_owned();
         let serial = lan.serial.read(cx).text().to_owned();
         let field = lan.ip.clone();
@@ -1585,7 +1594,7 @@ impl Setup {
                 }),
                 "Connect to your Hub over the network",
                 if cfg!(desktop_owner) {
-                    "For a Pro 2400, enter the IP address and choose Check Pro 2400. Setup verifies the serial using your owner files and checks the model."
+                    "For a Pro 2400 over Ethernet, use the official installer from github.com/Harmony-NG/harmony-ng/releases until official Pro 2400 Ethernet support moves into hng-core."
                 } else {
                     "For a Harmony Pro 2400 (Ethernet) or a Hub whose USB does not appear. Enter its IPv4 address and factory serial, then confirm your model."
                 },
@@ -2371,8 +2380,8 @@ impl Setup {
                         theme::live(),
                         "Linux 6.18 system ready",
                         format!(
-                            "The system switch already finished. Continuing deploys Harmony-NG {} without changing your saved stock backups.",
-                            hng_core::release::stable::PRO_VERSION
+                            "The system switch already finished. Use the official installer from github.com/Harmony-NG/harmony-ng/releases to deploy Harmony-NG {} without changing your saved stock backups.",
+                            install::preview_version()
                         ),
                     )
                 }))

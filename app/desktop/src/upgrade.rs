@@ -264,7 +264,7 @@ impl Setup {
                     Some(o) if o.bridge => format!("Setup installs {} first, then the Hub downloads signed stable {version}. Keep it online through both restarts.",install::preview_version()),
                     Some(_) => format!("The Hub will download and verify signed stable {version}. Plugins may pause briefly. Keep the Hub online through restart."),
                     None if self.backend != crate::detect::Backend::Simulated && !cfg!(target_os = "android") =>
-                        format!("Using the verified official {version} files included with Setup."),
+                        format!("Installs official Harmony-NG {version} (signed by the official release key) from the verified files included with Setup. Hubs on another build switch to official updates."),
                     None => "Using the verified files included with Setup.".to_owned(),
                 }
             },
@@ -294,8 +294,8 @@ impl Setup {
                             }))
                             .into_any_element()
                     } else if newer && info.stable_version.is_none() {
-                        primary_button("check-release", "Check again", true, cx, |this, _, cx| {
-                            this.review_update_again(cx);
+                        primary_button("close-review", "Back to start", true, cx, |this, _, cx| {
+                            this.go_start(cx);
                         }).into_any_element()
                     } else if issue.is_some() {
                         primary_button("close-review", "Back to start", true, cx, |this, _, cx| {
@@ -738,7 +738,7 @@ impl Setup {
                                 if cfg!(target_os = "android") {
                                     format!("Back up and install Harmony-NG {} over USB Ethernet with your existing owner key.", install::remote_version())
                                 } else {
-                                    "Check for signed stable touchscreen firmware over USB. Use the computer with the remote owner key.".to_owned()
+                                    "Updates touchscreen software over USB using the verified official files included with Setup. Use the computer with the remote owner key.".to_owned()
                                 },
                                 cx,
                                 |this, _, cx| this.open_handset(cx),
@@ -787,6 +787,7 @@ mod tests {
             version: Some("4.0.0".into()),
             health: None,
             no_room: None,
+            kpkg_wanted: Vec::new(),
         };
         let mut result = install::check_simulated(address).installed.unwrap();
         let mut guide = Guide::new(&info, &result).unwrap();

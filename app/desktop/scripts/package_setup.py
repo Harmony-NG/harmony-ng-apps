@@ -170,7 +170,7 @@ def owner_guide(mac=False, target=None):
         "  Keep Harmony-NG Setup.app, Remote files and Hub files together.\n"
         "  Open Setup from the complete extracted folder, with a USB data cable."
         if mac else
-        f"Windows Setup build {mac_build()}. Pro 2400 owners with existing SSH access can use Ethernet.\n"
+        f"Windows Setup build {mac_build()}.\n"
         "  For USB use a standard Hub (skin 97 or 106) on Logitech firmware 4.15.600.\n"
         "  Windows may warn about the publisher. This build is unsigned.\n"
         "  Keep Harmony-NG Setup.exe, Remote files and Hub files together.\n"
@@ -199,8 +199,8 @@ USB or LAN
   Logitech USB Hub with owner access, or Update for an existing Harmony-NG Hub.
   For a missing Hub, choose Look again or Other connections to enter an address.
   Choose Manage for settings, activities, pairing and backups.
-  Choose Check for updates to review the version. A matching stable version
-  needs no update. Choose Done or Manage to continue without reinstalling.
+  Choose Check for updates to review the version included with Setup. A matching
+  version needs no update. Choose Done or Manage to continue without reinstalling.
   A Harmony-NG USB Hub needs its USB network adapter and a data cable.
   Connect only one. Confirm its fingerprint only on a trusted direct cable.
   After verification, Setup remembers the USB Hub for your user account.
@@ -208,7 +208,7 @@ USB or LAN
   Manage > Matter guides Apple Home, Google Home, Home Assistant and
   experimental Alexa pairing. Already paired? Choose Add another app.
   Get a temporary code from the current app. Keep your original pairing.
-  Keep this computer and the Hub online for updates.
+  Updates use the verified official files included with Setup.
   Leave the cable connected through verification after restart.
   Update remote offers USB updates and checks through a paired Hub.
 
@@ -216,15 +216,7 @@ Pro 2400 over Ethernet
   Pro 2400 over Ethernet currently requires the official installer from
   https://github.com/Harmony-NG/harmony-ng/releases until official Pro 2400
   support is wired into hng-core.
-  Keep your original Python backups. To check a previous settings TAR, copy
-  golden_hub_backup.tar or stock_hub_backup_latest.tar beside {app}.
-  Choose Other connections, then Pro 2400 over LAN. Enter the IPv4 address and check
-  the owner files. Leave the serial blank for automatic detection or enter
-  it for an extra check. Setup requires the factory identity and model to match.
-  Select Check Pro 2400, Continue, then Verify owner access.
-  Go to step 2 below. Keep Ethernet connected throughout. Setup checks the
-  archive against the live Hub and saves a fresh copy if it cannot match it.
-  The separate six-part rollback backup must also finish before installation.
+  Keep your original Python backups for reference.
 """
     return f"""Harmony-NG Setup {VERSION} for {platform_label}
 Includes Hub software {HUB_VERSION} and touchscreen software {REMOTE_VERSION} from Harmony-NG.
@@ -260,10 +252,10 @@ Save the Logitech settings first
      Keep the Hub powered and this computer awake through installation.
 
 Already running Harmony-NG
-  Setup checks for signed stable Hub software. Older v4 Hubs
-  install {HUB_VERSION} first. For LAN updates keep the Hub online.
-  Setup checks touchscreen software separately when you check the remote.
-  Offline, Setup uses compatible included files and blocks downgrades.
+  Setup installs the official v4-time64 {HUB_VERSION} Hub files included with
+  Setup and blocks downgrades. For older v4 Hubs or USB kernel driver packages,
+  use the official installer from https://github.com/Harmony-NG/harmony-ng/releases.
+  Setup updates touchscreen software separately when you check the remote.
   This preview uses simulated backup tests. Hardware coverage is incomplete.
 
 Matter, plugins and remotes
@@ -339,8 +331,9 @@ One Setup for every supported device
     saves a verified backup ({show}), and installs Harmony-NG.
   - Previously rooted Logitech Hub: verifies existing owner access and resumes setup
     without overwriting your keys or backups.
-  - Existing Harmony-NG Hub: checks for signed updates over direct USB (no Hub Wi-Fi
-    needed) or over your local network.
+  - Existing Harmony-NG Hub: updates official v4-time64 firmware over direct USB
+    (no Hub Wi-Fi needed) or over your local network using the files included
+    with Setup.
   - Up-to-date Harmony-NG Hub: opens Manage directly for settings, backups and pairing.
   - Touchscreen remote (Elite, Ultimate, 950, Touch, Pro 2400): checks, backs up,
     and updates or installs firmware over USB.
@@ -357,9 +350,9 @@ Guided Matter setup
   home app. Review activities before pairing.
 
 Pro 2400 over Ethernet
-  Choose Other connections, then Pro 2400 over LAN. To check a previous settings
-  archive, place golden_hub_backup.tar or stock_hub_backup_latest.tar beside {app}.
-  Keep Ethernet connected throughout verification and installation.
+  Pro 2400 over Ethernet currently requires the official installer from
+  https://github.com/Harmony-NG/harmony-ng/releases until official Pro 2400
+  support is wired into hng-core.
 
 Explore with sample data in a terminal in the extracted folder
   {demo} --preview

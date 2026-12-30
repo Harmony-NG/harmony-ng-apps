@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -97,6 +98,11 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertEqual(record["remote_sha256"], runtime.REMOTE_SHA)
         self.assertEqual(record["hub_files"], len(hub))
         self.assertEqual(record["touchscreen_files"], len(remote))
+        linux_pkg = (setup.DESKTOP / "linux/package.py").read_text("utf8")
+        self.assertIn('gpui-android/firmware/desktop.json', linux_pkg)
+        sys.path.insert(0, str(setup.DESKTOP / "linux"))
+        import package as linux_package
+        self.assertEqual(linux_package.RUNTIME_SHA256, record["runtime_sha256"])
         # Official Hub archives include LICENSE, README.md, and docs/ alongside payload dirs.
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as z:
@@ -153,26 +159,29 @@ class PairedReleaseTests(unittest.TestCase):
         (folder / "manifest.json.sig").write_text(key.sign(manifest).hex())
         return [key.public_key().public_bytes_raw()] if sign else runtime.release_keys()
 
-    def test_only_the_signed_update_for_this_version_is_used(self):
-        try:
-            import cryptography  # noqa: F401
-        except ImportError:
-            self.skipTest("cryptography is needed to prepare a release, not to build one")
+    def test_release_keys_and_deterministic_runtime_zip(self):
         self.assertEqual([len(key) for key in runtime.release_keys()], [32, 32])
-        cases = (({}, None), ({"sign": False}, "not signed"), ({"version": "4.0.4"}, "Expected the Hub"),
-                 ({"names": ("../escape",)}, "Unexpected update entry"))
-        for options, error in cases:
-            with self.subTest(options), tempfile.TemporaryDirectory() as tmp:
-                folder = Path(tmp)
-                with patch.object(runtime, "release_keys", return_value=self.update(folder, **options)):
-                    if error:
-                        with self.assertRaisesRegex(ValueError, error):
-                            runtime.signed_update(folder)
-                        continue
-                    self.assertEqual(runtime.signed_update(folder)["bin/hub_sntp"], b"test")
-                    (folder / runtime.UPDATE).write_bytes(b"replaced")
-                    with self.assertRaisesRegex(ValueError, "signed manifest"):
-                        runtime.signed_update(folder)
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = Path(tmp) / "src", Path(tmp) / "out"
+            src.mkdir()
+            hub_buf = io.BytesIO()
+            with zipfile.ZipFile(hub_buf, "w") as z:
+                for name in runtime.pins():
+                    z.writestr(name, f"data-{name}".encode())
+            rem_buf = io.BytesIO()
+            with zipfile.ZipFile(rem_buf, "w") as z:
+                z.writestr("VERSION", f"{setup.REMOTE_VERSION}\n")
+            hub_bytes, rem_bytes = hub_buf.getvalue(), rem_buf.getvalue()
+            (src / f"harmony-hub-v{setup.HUB_VERSION}.zip").write_bytes(hub_bytes)
+            (src / f"harmony-remote-v{setup.REMOTE_VERSION}.zip").write_bytes(rem_bytes)
+            fake_hub_pins = {n: hashlib.sha256(f"data-{n}".encode()).hexdigest() for n in runtime.pins()}
+            with patch.object(setup, "HUB_SHA", hashlib.sha256(hub_bytes).hexdigest()), \
+                    patch.object(runtime, "REMOTE_SHA", hashlib.sha256(rem_bytes).hexdigest()), \
+                    patch.object(runtime, "pins", return_value=fake_hub_pins), \
+                    patch.object(runtime, "unpack_remote", return_value=None):
+                runtime.prepare(src, out)
+            with zipfile.ZipFile(out / runtime.RUNTIME) as z:
+                self.assertTrue(all(info.create_system == 3 for info in z.infolist()))
 
 
 class WindowsTestSigningTests(unittest.TestCase):

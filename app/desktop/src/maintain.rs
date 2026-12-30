@@ -124,6 +124,8 @@ pub struct HubInfo {
     pub health: Option<Snapshot>,
     /// Why this release does not fit on it now.
     pub no_room: Option<String>,
+    /// Kernel module packages the Hub uses (`KPKG_WANTED_CMD`), refused until `hng-core` installs them.
+    pub kpkg_wanted: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -215,14 +217,14 @@ impl HubInfo {
         }
         let Some(current) = self.version.as_deref() else {
             return Some(if self.mode == Mode::Current {
-                "This Hub is already on Linux 6.18 and waiting to finish installation. Go back, choose Other connections → Pro 2400 over LAN, and enter this address to finish setup."
+                "This Hub is already on Linux 6.18 and waiting to finish installation. Use the official Harmony-NG installer from github.com/Harmony-NG/harmony-ng/releases to finish setup."
             } else {
                 "Setup couldn't read the installed Harmony-NG version. Check this Hub before upgrading."
             });
         };
         let Some(base) = harmony_ng_4(current) else {
             return Some(
-                "This upgrade supports Harmony-NG 4.x on v4 Hubs. Keep your current installation.",
+                "This upgrade supports Harmony-NG 4.x on v4-time64 Hubs. Keep your current installation.",
             );
         };
         if let Some(online) = &self.online {
@@ -248,7 +250,10 @@ impl HubInfo {
                 return Some("This Hub runs the older v4 platform, while this Setup bundles the v4-time64 system. Use the official Harmony-NG installer from github.com/Harmony-NG/harmony-ng/releases to cross platforms safely.");
             }
             if self.platform != "v4-time64" {
-                return Some("This package requires the v4-time64 platform. Setup couldn't confirm a match. Keep your current firmware.");
+                return Some("This package requires the v4-time64 platform. Setup couldn't confirm a match. Use the official Harmony-NG installer from github.com/Harmony-NG/harmony-ng/releases to recover or update safely.");
+            }
+            if !self.kpkg_wanted.is_empty() {
+                return Some("This Hub uses USB kernel driver packages (USB storage, USB Wi-Fi, or USB Bluetooth) that this Setup version cannot install yet. Use the official Harmony-NG installer from github.com/Harmony-NG/harmony-ng/releases.");
             }
             return None;
         }
@@ -325,7 +330,23 @@ fn platform_of(markers: &str) -> &'static str {
 }
 
 /// Shown when the Hub runs a newer Harmony-NG than the release this Setup carries.
-pub const NEWER_THAN_BUNDLE: &str = "Your Hub is newer than the files included with Setup. Setup will keep your installed version. Check your internet connection and try again to check for a newer release.";
+pub const NEWER_THAN_BUNDLE: &str = "Your Hub is newer than the official release included with Setup. Setup will keep your installed version. Use the Hub's Software update or the official installer from github.com/Harmony-NG/harmony-ng/releases.";
+
+/// Verbatim from Harmony-NG/harmony-ng `tools/install_kernel6.py` (`KPKG_WANTED_CMD`):
+/// lists kernel module packages (usb-storage, usb-wifi, usb-wifi6, usb-bluetooth) this Hub uses.
+const KPKG_WANTED_CMD: &str = r#"{ b=$(cat /usr/lib/kernel6/kpkg.build 2>/dev/null); if [ -n "$b" ]; then for f in /cache/kernel6/pkg/$b/*/PACKAGE; do [ -f "$f" ] && { n=$(sed -n 's/^name=//p' "$f"); [ "$n" = usb-storage ] && [ ! -s /cache/kernel6/usb-storage ] || echo "$n"; }; done; fi; cat /cache/kernel6/kpkg-wanted 2>/dev/null; [ -s /cache/kernel6/usb-storage ] && echo usb-storage; [ -f /data/harmony/ethernet.conf ] && tr -d '\r"' < /data/harmony/ethernet.conf | grep -qx 'USB_WIFI_ADAPTER=1' && { d=$(cat /tmp/harmony_wifi_adapter /tmp/harmony_usb_wifi_pkg_missing 2>/dev/null | sed -n 1p); p=; [ -n "$d" ] && p=$(awk -v m="/$d.ko" 'substr($2, length($2) - length(m) + 1) == m { print $1; exit }' /usr/lib/kernel6/kpkg.index 2>/dev/null); echo "${p:-usb-wifi}"; }; grep -o '"id"[[:space:]]*:[[:space:]]*"[a-z0-9]*"' /data/harmony/config/bt_adapters.json 2>/dev/null | grep -qv '"default"' && echo usb-bluetooth; } | { if grep -q 'harmony\.usb=' /proc/cmdline; then cat; else grep -vx usb-wifi6; fi; }; true"#;
+
+fn parse_kpkg_wanted(output: &str) -> Vec<String> {
+    let mut pkgs: Vec<String> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    pkgs.sort();
+    pkgs.dedup();
+    pkgs
+}
 
 /// "4.1.2" from "v4.1.2-rc1+abc", when it is a Harmony-NG 4.x.y version.
 fn harmony_ng_4(version: &str) -> Option<&str> {
@@ -366,6 +387,7 @@ pub fn look(
             version: Some("4.0.0".to_owned()),
             health: Some(simulated_health("4.0.0", false)),
             no_room: None,
+            kpkg_wanted: Vec::new(),
         });
     }
     #[cfg(desktop_owner)]
@@ -408,6 +430,11 @@ pub fn look(
     let no_room = health
         .as_ref()
         .and_then(|health| no_room(&mut session, health).ok().flatten());
+    let kpkg_wanted = if mode == Mode::Current && platform == "v4-time64" {
+        parse_kpkg_wanted(&run(&mut session, KPKG_WANTED_CMD)?)
+    } else {
+        Vec::new()
+    };
     let unit = UnitId::from_session(&mut session).map_err(|e| install::ssh_stop(&e))?;
     #[cfg(not(desktop_owner))]
     if let Some(unit) = unit {
@@ -432,6 +459,7 @@ pub fn look(
         version,
         health,
         no_room,
+        kpkg_wanted,
     })
 }
 
@@ -1926,11 +1954,23 @@ mod tests {
             version: Some(install::preview_version().into()),
             health: None,
             no_room: None,
+            kpkg_wanted: Vec::new(),
         };
         let release = Some(install::preview_version());
         assert!(hub.upgrade_issue(Backend::Usb, release).is_some());
         assert!(hub.upgrade_issue(Backend::Simulated, None).is_some());
         assert!(hub.upgrade_issue(Backend::Simulated, release).is_none());
+        hub.kpkg_wanted = vec!["usb-storage".into()];
+        assert!(hub
+            .upgrade_issue(Backend::Simulated, release)
+            .unwrap()
+            .contains("USB kernel driver packages"));
+        hub.kpkg_wanted = vec!["usb-wifi".into()];
+        assert!(hub
+            .upgrade_issue(Backend::Simulated, release)
+            .unwrap()
+            .contains("github.com/Harmony-NG/harmony-ng/releases"));
+        hub.kpkg_wanted.clear();
         hub.version = Some(newer_preview_version().expect("numeric release"));
         assert!(hub
             .upgrade_issue(Backend::Simulated, release)
@@ -1982,6 +2022,7 @@ mod tests {
             version: Some(newer.clone()),
             health: None,
             no_room: None,
+            kpkg_wanted: Vec::new(),
         };
         assert!(!hub.matches_stable());
         hub.stable_version = Some(newer.clone());

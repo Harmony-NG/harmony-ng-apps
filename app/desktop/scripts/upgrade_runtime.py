@@ -83,43 +83,6 @@ def release_keys():
             for key in re.findall(r"\{([^}]*)\}", line)]
 
 
-def signed_update(source):
-    """The files of the Hub update, once the release key, version and digest are confirmed."""
-    from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
-    manifest = (source / "manifest.json").read_bytes()
-    signature = bytes.fromhex((source / "manifest.json.sig").read_text("ascii").strip())
-    for key in release_keys():
-        try:
-            Ed25519PublicKey.from_public_bytes(key).verify(signature, manifest)
-            break
-        except InvalidSignature:
-            continue
-    else:
-        raise ValueError("The Hub update is not signed by the release key")
-    review = json.loads(manifest)
-    data = (source / UPDATE).read_bytes()
-    if review["version"] != setup.HUB_VERSION or review["platform"] not in ("v4", "v4-time64"):
-        raise ValueError(f"Expected the Hub {setup.HUB_VERSION} update for v4 or v4-time64")
-    if sha256(data).hexdigest() != review["files"][UPDATE]["sha256"]:
-        raise ValueError("The Hub update does not match its signed manifest")
-    files = {}
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-        for entry in archive:
-            if entry.isdir():
-                continue
-            name = entry.name.removeprefix("./")
-            if name in UTIL_COPIES and not entry.isfile() and entry.linkname.endswith("hub_util"):
-                continue
-            if not entry.isfile() or PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts:
-                raise ValueError(f"Unexpected update entry {entry.name}")
-            files[MOVED.get(name, name)] = archive.extractfile(entry).read()
-    for name in UTIL_COPIES:
-        files[name] = files["bin/hub_util"]
-    return files
-
-
 def prepare(source, output):
     """One-time offline step for each new firmware release. No developer files."""
     hub = (source / f"harmony-hub-v{setup.HUB_VERSION}.zip").read_bytes()
@@ -129,8 +92,12 @@ def prepare(source, output):
     data = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(hub)) as source_zip, zipfile.ZipFile(data, "w") as result:
         for name in sorted(pins()):
-            result.writestr(zipfile.ZipInfo(name), source_zip.read(name), zipfile.ZIP_DEFLATED)
-        result.writestr(zipfile.ZipInfo(REMOTE), handset)
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3
+            result.writestr(entry, source_zip.read(name), zipfile.ZIP_DEFLATED)
+        entry = zipfile.ZipInfo(REMOTE)
+        entry.create_system = 3
+        result.writestr(entry, handset)
     verify(data.getvalue())
     output.mkdir(exist_ok=True, parents=True)
     (output / RUNTIME).write_bytes(data.getvalue())
