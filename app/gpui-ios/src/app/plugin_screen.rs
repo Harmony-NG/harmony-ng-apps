@@ -672,15 +672,15 @@ impl HngApp {
             } else {
                 "The Hub could not read the official plugin catalog. Check its internet connection and try again."
             };
-            body = body.child(
-                card()
-                    .child(ui::subtitle(detail))
-                    .child(
-                        ui::button("plugins-retry-catalog", "Try again", Tone::Tonal).on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.look_for_plugins(cx)),
-                        ),
+            let mut card = card().child(ui::subtitle(detail));
+            if p.busy.is_none() {
+                card = card.child(
+                    ui::button("plugins-retry-catalog", "Try again", Tone::Tonal).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.look_for_plugins(cx)),
                     ),
-            );
+                );
+            }
+            body = body.child(card);
         } else if p.on_hub.is_some()
             && p.kind.is_none()
             && !p.all
@@ -689,17 +689,17 @@ impl HngApp {
                 .iter()
                 .any(|e| e.id() == hng_plugins::matter::MATTER_ID)
         {
-            body = body.child(
-                card()
-                    .child(ui::subtitle(
-                        "The Hub read the official plugin catalog but did not list Matter. Hubs on older fork firmware need official Harmony-NG firmware for Matter and Apple TV.",
-                    ))
-                    .child(
-                        ui::button("plugins-retry-catalog", "Try again", Tone::Tonal).on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.look_for_plugins(cx)),
-                        ),
+            let mut card = card().child(ui::subtitle(
+                "The Hub read the official plugin catalog but did not list Matter. Hubs on older fork firmware need official Harmony-NG firmware for Matter and Apple TV.",
+            ));
+            if p.busy.is_none() {
+                card = card.child(
+                    ui::button("plugins-retry-catalog", "Try again", Tone::Tonal).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.look_for_plugins(cx)),
                     ),
-            );
+                );
+            }
+            body = body.child(card);
         }
         let action = p
             .on_hub

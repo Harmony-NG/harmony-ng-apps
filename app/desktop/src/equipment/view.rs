@@ -732,7 +732,7 @@ impl Panel {
                     ))),
             );
         }
-        if cat.offline {
+        if cat.offline && !self.link.demo {
             list = list.child(note(
                 "The Hub could not read the official plugin catalog. Check its internet connection and refresh. Showing installed plugins.",
             ))
