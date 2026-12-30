@@ -417,7 +417,7 @@ impl Companion {
                 devices.clone(),
                 vec![
                     "apple-tv".into(),
-                    hng_core::hub::plugins::PS3_BD_REMOTE_ID.into(),
+                    hng_desktop::hub_plugins::PS3_BD_REMOTE_ID.into(),
                 ],
             )
             .with_activities(activities.clone(), hng_desktop::demo_home::ON_SCREEN)

@@ -732,9 +732,9 @@ impl Panel {
                     ))),
             );
         }
-        if cat.offline {
+        if cat.offline && !self.link.demo {
             list = list.child(note(
-                "The community catalog is offline. Showing built-in and installed plugins.",
+                "The Hub could not read the official plugin catalog. Check its internet connection and refresh. Showing installed plugins.",
             ))
         }
         let kind = if device {
@@ -1334,8 +1334,8 @@ impl Panel {
         if let Action::Install(e) = action {
             if let Some(o) = &e.offer {
                 let source = match o.source {
+                    p::Source::Official => "Official catalog",
                     p::Source::Hub => "Community catalog",
-                    p::Source::BuiltIn | p::Source::Fork => "Pinned package",
                 };
                 let host = o
                     .download_url

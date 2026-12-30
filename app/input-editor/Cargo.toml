@@ -22,4 +22,4 @@ sha2 = "0.10"
 
 [dependencies.hng-plugins]
 git = "https://github.com/Harmony-NG/harmony-ng"
-rev = "87a52a89ce61753a778b0e6533a1f43ecddb2336"
+rev = "4a3b8837aae19376d3007b4d408d7a3879f46616"

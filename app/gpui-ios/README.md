@@ -118,9 +118,9 @@ One Rust code base handles the Hub picker, setup and remote controls on both sys
   on iOS 17.6 or later for a QR and manual code. The 11-digit
   code alone supports manual entry. A paired bridge uses the home app's own
   sharing flow. The phone cannot read the initial secret from the Hub directly.
-- **Catalog.** The shared release library pins Apple TV 1.1.2 and Matter 0.3.1
-  from `app/plugins/plugins.json` and keeps the community marketplace for other
-  IDs. Changes require Hub sign-in. Removing a plugin can erase its saved data.
+- **Catalog.** The shared plugin library offers Apple TV and Matter strictly from
+  the Hub's verified official signed catalog (`Harmony-NG/harmony-ng-plugins`) and
+  keeps the community marketplace for other IDs. Changes require Hub sign-in. Removing a plugin can erase its saved data.
   Debug simulator builds accept `HNG_PLUGIN_PREVIEW` values `devices`, `connect`,
   `apple`, `new`, `remotes`, `matter` and `codes` for offline fixture screens.
 - **Double presses**: the Hub drops a second press of the same key within 90 ms (its duplicate

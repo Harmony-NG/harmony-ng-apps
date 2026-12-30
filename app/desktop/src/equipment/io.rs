@@ -1,12 +1,10 @@
 use super::simulate::Room;
-use hng_core::hub::{
-    plugins::{
-        self as p,
-        api::{self, Call, Method},
-        Entry, OnHub,
-    },
-    remotes::{self as r, Kind, Remote, Remotes},
+use crate::hub_plugins::{
+    self as p,
+    api::{self, Call, Method},
+    Entry, OnHub,
 };
+use hng_core::hub::remotes::{self as r, Kind, Remote, Remotes};
 use serde_json::{json, Value};
 use std::{
     sync::{Arc, Mutex},
@@ -87,6 +85,9 @@ impl Link {
             answer.map_err(|e|match e{
                 p::PluginError::Hub(api::Problem::Refused{status:409,..}) if position=>SWITCHING,
                 p::PluginError::Hub(api::Problem::Refused{status:409,..}) if pairing=>PAIR_PLUGIN,
+                p::PluginError::Hub(api::Problem::Refused{message,..})
+                    if message.to_ascii_lowercase().contains("installed plugin has another source") =>
+                    "This plugin was installed from another repository that is still in the Hub’s list. Remove the old repository on the Hub web UI’s Plugins page and try updating again — do not uninstall the plugin, or its saved pairings will be deleted.",
                 p::PluginError::Hub(api::Problem::Refused{status:409,..})=>"This item is busy or in use. Check devices, activity steps and button bindings first.",
                 _=>"The Hub couldn’t complete the request. Check the connection and administrator sign-in."
             }.into())
@@ -192,8 +193,10 @@ impl Link {
             })?;
         }
         let offers = raw.and_then(|v| api::read_marketplace(200, v.to_string().as_bytes()).ok());
-        let offline = offers.is_none();
         let entries = p::release_library(offers.unwrap_or_default(), &installed);
+        let offline = !entries
+            .iter()
+            .any(|e| e.offer.as_ref().is_some_and(|o| o.source == p::Source::Official));
         Ok(Catalog {
             installed,
             entries,
@@ -608,10 +611,10 @@ fn sample(key: &str) -> Option<Value> {
     let mut apple: Value =
         serde_json::from_str(include_str!("../../assets/apple-tv-preview.json")).ok()?;
     apple["kind"] = json!("device");
-    apple["fork_source"] = json!(true);
+    apple["official_source"] = json!(true);
     Some(match key {
         "apple-tv" => {
-            json!({"id":key,"version":"1.1.2","name":"Apple TV","enabled":true,"running":true,"manifest":apple,"device_definition":apple["device_definition"]})
+            json!({"id":key,"version":"1.1.4","name":"Apple TV","enabled":true,"running":true,"manifest":apple,"device_definition":apple["device_definition"]})
         }
         p::PS3_BD_REMOTE_ID => {
             let m = r::input::sample_ps3();

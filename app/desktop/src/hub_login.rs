@@ -6,10 +6,10 @@ use crate::install::Stop;
 use hng_core::hub::{
     account::{self, App as ClientApp, Attempt as Fence, DeviceGrant, Mode, Profile},
     find::FoundHub,
-    plugins::{self as service, Auth, Entry, OnHub, Session},
     remotes::{self as radio, Remotes},
 };
 use hng_core::net::Host;
+use hng_desktop::hub_plugins::{self as service, Auth, Entry, OnHub, Session};
 use hng_desktop::account_form::{self as ui, Choice, Form, Selection, SignIn, Submission};
 use zeroize::Zeroizing;
 

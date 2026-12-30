@@ -179,7 +179,7 @@ fn resource_details_use_one_authorized_read_and_keep_limited_sessions_usable() {
         .bound_to(Some("a"));
         let pinned = link.pin_panel().unwrap();
         let list = link.catalog_for(Some(&pinned)).unwrap();
-        assert!(list.offline && list.entries.iter().any(|e| e.id() == "apple-tv"));
+        assert!(list.offline && list.entries.is_empty());
         assert_eq!(
             list.installed.resources.memory_bytes(),
             expected.map(|(t, a)| (t * 1024u64, a * 1024u64))
@@ -203,9 +203,26 @@ fn do_not_mix_measurements_between_hubs_or_fabricate_missing_ram() {
     .bound_to(Some("a"));
     let mut status = json!({"hub_id":"a","role":"admin","auth_enabled":true,"mem_total_kb":32768});
     let list = link.catalog_for(Some(&status)).unwrap();
+    assert!(list.offline);
     assert_eq!(list.installed.resources.memory_usage(), "Unknown");
     status["hub_id"] = json!("b");
     assert!(link.catalog_for(Some(&status)).is_err());
+
+    let online_link = Link::live(|call| match call.path {
+        "/api/plugins" => Ok(json!({"plugins":[],"platform":"v4-time64"})),
+        "/api/plugins/marketplace" => Ok(json!({"marketplace":[{
+            "id":"apple-tv","name":"Apple TV","version":"1.1.4","compatible":true,
+            "verified":true,
+            "repository":"https://raw.githubusercontent.com/Harmony-NG/harmony-ng-plugins/main/repository.json",
+            "sha256":"0".repeat(64),
+            "download_url":"https://github.com/Harmony-NG/harmony-ng-plugins/releases/download/apple-tv-v1.1.4/apple-tv.tar.gz"
+        }]})),
+        "/api/system-info" => Ok(json!({})),
+        _ => panic!("Unexpected plugin call"),
+    })
+    .bound_to(Some("a"));
+    status["hub_id"] = json!("a");
+    assert!(!online_link.catalog_for(Some(&status)).unwrap().offline);
 
     let mut hub =
         OnHub::inventory(&json!({"plugins":[],"mem_total_kb":32768,"mem_available_kb":2048}))
@@ -284,7 +301,13 @@ fn plugin_install_checks_space_again_before_any_post() {
                 Ok(json!({"plugins":[],"platform":"v4","ipv6_available":true,
                     "storage":{"total_bytes":8_000_000,"free_bytes":free}}))
             }
-            "/api/plugins/marketplace" => Ok(json!({"marketplace":[]})),
+            "/api/plugins/marketplace" => Ok(json!({"marketplace":[{
+                "id":"apple-tv","name":"Apple TV","version":"1.1.4","compatible":true,
+                "unpacked_bytes":500_000,"sha256":"0".repeat(64),
+                "verified":true,
+                "repository":"https://raw.githubusercontent.com/Harmony-NG/harmony-ng-plugins/main/repository.json",
+                "download_url":"https://github.com/Harmony-NG/harmony-ng-plugins/releases/download/apple-tv-v1.1.4/apple-tv.tar.gz"
+            }]})),
             "/api/system-info" => Err("Diagnostics unavailable".into()),
             _ => panic!("Unexpected plugin call"),
         }

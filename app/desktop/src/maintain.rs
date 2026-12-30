@@ -155,7 +155,7 @@ fn bundle_platform() -> &'static str {
 }
 
 fn upgrade_route(platform: &str, current: &str, latest: &str, bridge_ready: bool) -> Option<bool> {
-    use hng_core::hub::plugins::compare_versions;
+    use hng_desktop::hub_plugins::compare_versions;
     let current = harmony_ng_4(current)?;
     let latest = harmony_ng_4(latest)?;
     if !compare_versions(latest, current).is_gt()
@@ -241,7 +241,7 @@ impl HubInfo {
             return None;
         }
         // Before the platform: a Hub newer than this Setup's bundle should be told so.
-        if hng_core::hub::plugins::compare_versions(base, install::preview_version()).is_gt() {
+        if hng_desktop::hub_plugins::compare_versions(base, install::preview_version()).is_gt() {
             return Some(NEWER_THAN_BUNDLE);
         }
         let expected_platform = bundle_platform();

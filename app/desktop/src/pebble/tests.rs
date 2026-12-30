@@ -1,6 +1,6 @@
 use super::*;
 use gpui::TestAppContext;
-use hng_core::hub::plugins::{Auth, Session};
+use hng_desktop::hub_plugins::{Auth, Session};
 use std::fs;
 
 #[test]

@@ -19,7 +19,7 @@ gpui.workspace = true
 ureq.workspace = true
 hng-input-editor = { path = "../../input-editor" }
 hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "e2435111e81c526d85ae061bca259e4a7e1883ed" }
-hng-plugins = { git = "https://github.com/avias8/harmony-ng", rev = "e2435111e81c526d85ae061bca259e4a7e1883ed" }
+hng-plugins.workspace = true
 hng-hub-account = { git = "https://github.com/avias8/harmony-ng", rev = "e2435111e81c526d85ae061bca259e4a7e1883ed" }
 hng-desktop.workspace = true
 hng-core.workspace = true

@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex as StdMutex;
 
 use hng_core::hub::live::Live;
-use hng_core::hub::plugins::{Auth, Session};
+use hng_desktop::hub_plugins::{Auth, Session};
 use hng_core::hub::remotes::{
     self, api::Problem, parse_event, text, Event, KeyPress, KeySource, Kind, Lights, Remote,
     Remotes, RemotesError, TouchscreenFirmware,

@@ -2391,7 +2391,7 @@ dependencies = [
  "hng-desktop",
  "hng-hub-account",
  "hng-input-editor",
- "hng-plugins 0.1.0 (git+https://github.com/avias8/harmony-ng?rev=e2435111e81c526d85ae061bca259e4a7e1883ed)",
+ "hng-plugins 0.1.0 (git+https://github.com/Harmony-NG/harmony-ng?rev=4a3b8837aae19376d3007b4d408d7a3879f46616)",
  "hng-remotes",
  "image",
  "libc",
@@ -2449,6 +2449,7 @@ dependencies = [
  "gpui",
  "hng-android-platform",
  "hng-core",
+ "hng-plugins 0.1.0 (git+https://github.com/Harmony-NG/harmony-ng?rev=4a3b8837aae19376d3007b4d408d7a3879f46616)",
  "rustls",
  "serde_json",
  "sha2 0.10.9",
@@ -2486,7 +2487,7 @@ name = "hng-input-editor"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "hng-plugins 0.1.0 (git+https://github.com/Harmony-NG/harmony-ng?rev=87a52a89ce61753a778b0e6533a1f43ecddb2336)",
+ "hng-plugins 0.1.0 (git+https://github.com/Harmony-NG/harmony-ng?rev=4a3b8837aae19376d3007b4d408d7a3879f46616)",
  "hng-remotes",
  "libc",
  "serde_json",
@@ -2496,7 +2497,7 @@ dependencies = [
 [[package]]
 name = "hng-plugins"
 version = "0.1.0"
-source = "git+https://github.com/Harmony-NG/harmony-ng?rev=87a52a89ce61753a778b0e6533a1f43ecddb2336#87a52a89ce61753a778b0e6533a1f43ecddb2336"
+source = "git+https://github.com/Harmony-NG/harmony-ng?rev=4a3b8837aae19376d3007b4d408d7a3879f46616#4a3b8837aae19376d3007b4d408d7a3879f46616"
 dependencies = [
  "qrcodegen",
  "serde",
@@ -2526,7 +2527,7 @@ dependencies = [
  "hng-desktop",
  "hng-hub-account",
  "hng-input-editor",
- "hng-plugins 0.1.0 (git+https://github.com/avias8/harmony-ng?rev=e2435111e81c526d85ae061bca259e4a7e1883ed)",
+ "hng-plugins 0.1.0 (git+https://github.com/Harmony-NG/harmony-ng?rev=4a3b8837aae19376d3007b4d408d7a3879f46616)",
  "hng-remotes",
  "hng-setup",
  "libc",

@@ -20,9 +20,8 @@ with `hng-core`'s, the phone app with `ureq`).
 
 | Part | What it holds |
 |---|---|
-| `plugins.json`, `built_in()` | The catalog built into both apps |
 | `api` | The Hub calls (`Call`: method, path, JSON body, timeout) and the readers of their answers (`Problem`) |
-| `library`, `Entry::state`, `missing` | The list shown, and what each entry can do |
+| `library`, `release_library`, `Entry::state`, `missing` | The list shown from the Hub's official signed catalog and installed plugins, and what each entry can do |
 | `fits` | The free-space check |
 | `matter` | The Matter bridge's codes and the homes it is in (`PAIRING_COMMAND`, `HOMES_COMMAND` over SSH, setup app only; `pairing`, `status`), and its QR code (`qr`) |
 | `devices` | "What do you have?": the things (`Thing`), the plugins for each with their role (`Role`: Recommended, Optional, Advanced), `suggestions`, `OFFICIAL_REPOSITORY` |
@@ -31,24 +30,21 @@ with `hng-core`'s, the phone app with `ureq`).
 
 An app changes no wording and adds no check of its own: it changes this crate.
 
-## The catalog (`app/plugins/plugins.json`)
+## The official catalog (`Harmony-NG/harmony-ng-plugins`)
 
-A JSON array. Each entry has the fields of a Hub repository entry (`docs/PLUGINS.md`, the
-marketplace) plus two:
+Plugins come from the Hub's marketplace (`GET /api/plugins/marketplace`), backed by the signed
+official catalog ([`Harmony-NG/harmony-ng-plugins`](https://github.com/Harmony-NG/harmony-ng-plugins)).
+The Hub verifies the catalog signature (`verified: true`), selects the archive for its own platform,
+checks `min_harmony_version` and platform in the marketplace, checks capabilities (such as IPv6 for
+`harmony-matter`) during installation, and downloads and checks each archive's SHA-256 itself.
 
-| Field | |
-|---|---|
-| `id`, `name`, `version`, `description`, `homepage` | As in the plugin's manifest |
-| `download_url` | The release archive, `https://` |
-| `sha256` | The archive's SHA-256, 64 hex digits: the Hub refuses an archive that differs |
-| `download_bytes` | The archive's size: at most 1 MB, the Hub's download limit |
-| `unpacked_bytes` | The files' size once unpacked, for `fits` |
-| `pairing` | `"matter"` for the Matter bridge: the help shown after its install |
-
-Mac Setup and iOS pin Matter 0.3.1 and Apple TV 1.1.2 for v4. Setup requires the Hub to
-report the correct platform and, for Matter, IPv6 availability. Older firmware that
-does not report these capabilities needs an update first. After installation, Setup
-checks that the Hub reports the expected enabled, compatible plugin version.
+The apps ship no pinned plugin archives and no fork preview catalog. `harmony-matter` and
+`apple-tv` are accepted solely from the verified official signed catalog (`Source::Official`),
+never from unverified or third-party repositories. After installation, Setup checks that the Hub
+reports the expected enabled, compatible plugin version. Hubs migrating from older fork firmware
+whose saved repository list still contains the fork catalog must remove the old repository on the
+Hub web UI's Plugins page before updating (do not uninstall the plugin, or its saved pairings are
+deleted).
 
 ## Talking to the Hub (`api`)
 
@@ -133,25 +129,23 @@ file path from `HNG_TEST_PEBBLE_PBW`. Never add the package to the repo.
 
 | Step | Setup app | Phone app |
 |---|---|---|
-| Open | The start screen's "Add plugins to a Hub" (`start_choice`), and "Add plugins? (optional)" at the end of a Hub's install (`after_setup(Computer)`) | When the connected Hub lacks a built-in plugin (`missing`): "Add Matter support" (`missing_offer`); and a plugins page to browse |
+| Open | The start screen's "Add plugins to a Hub" (`start_choice`), and "Add plugins? (optional)" at the end of a Hub's install (`after_setup(Computer)`) | When the connected Hub lacks an official plugin (`missing`): "Add Matter support" (`missing_offer`); and a plugins page to browse |
 | Hub | `which_hub(Computer)`: an address | The Hub the app is connected to |
 | Sign-in | As above | As above |
 | Library | `library_heading`; the Hub and `FREE_FOR_PLUGINS`; one row per entry: its name, `row_line`, its description, `incompatible`, the `install_button` and `REMOVE`; `INSTALLING` or `REMOVING` on the row that runs | The same |
 | Done | `done(pairing, updated)`; the plugin, version and Hub; for a new Matter bridge, the Matter screen | The same |
 | Matter | After its install, and from the bridge's row (`PAIR`): `matter_heading`; `WHICH_HOME_APP` with one choice per `HomeApp`; the QR code (`SCAN_HINT`) and `SETUP_CODE`; `home_steps(app, Computer)`; `pairing_status`; `PAIR_AGAIN` and `PAIR_AGAIN_DETAIL` while it waits; `no_codes(Computer)` without SSH | Open Matter on the Hub page. Use setup text from Mac Setup or enter the 11 digits manually. |
 
-Published clients use `release_library`. The built-in offers come first, followed by
-community offers and then installed plugins missing from both catalogs. Each ID
-appears once. Apple TV 1.1.2 and Matter 0.3.1 remain pinned even if the fork
-advertises a newer compatible preview. A newer installation stays in place.
-The general `library` function can select a preview for development. Keep that
-behavior out of release downloads and installation requests.
+Published clients use `release_library`. The verified official signed catalog supplies
+Matter (ordered first) and Apple TV, and supersedes third-party entries for any other
+plugin ID; installed plugins missing from the Hub's marketplace appear last. Each ID
+appears once. A newer installation stays in place.
 
-The public Apple TV 1.1.0 manifest points to the original project's Apple TV
-page. Setup recognizes the corresponding page in the avias8 fork and legacy
-repository roots. A different package path, a missing homepage or an author
-match alone cannot establish compatibility. Setup blocks pairing, editing,
-updating and removal of a protected Apple TV plugin.
+The public Apple TV manifest points to the official `Harmony-NG/harmony-ng-plugins` Apple TV
+page (with upgrade continuity from the earlier `iranl` and `avias8` repository pages). A
+different package path, a missing homepage, or an author match alone cannot establish
+compatibility. Setup blocks pairing, editing, updating and removal of a protected Apple TV
+plugin even when the marketplace is unreachable.
 
 Windows Setup re-reads the installed plugin before sending a PIN, saving either
 device record, replacing a plugin or removing it. If the selected installation
@@ -170,11 +164,9 @@ saving the device. An empty port or zero selects discovery. Changing the endpoin
 requires another pairing attempt. The PIN stays a string and is never a device
 setting.
 
-Only the bundled catalog defines the platform, required capabilities and source policy.
-The release tag must end in v followed by the pinned version. Only that suffix can
-change on update. The repository, tag prefix and file name stay fixed. Matter declares
-IPv6 in its needs list. Apple TV requires a known source because two incompatible
-plugins share that ID. A network catalog cannot remove these requirements.
+Only the verified official catalog (`Source::Official`) can offer Matter or Apple TV or
+enable the built-in Matter pairing flow. Apple TV requires a known source because two
+incompatible plugins share that ID. A third-party catalog cannot override these rules.
 
 Versions compare part by part as numbers (`0.10.0` after `0.9.1`).
 
@@ -185,9 +177,7 @@ once. The picked things' plugins (`devices::suggestions`, each plugin once) show
 with its `role_name` and `suggestion_line`; a thing's `thing_note` under them (Fire TV: works
 without a plugin; PS5: what each of its three plugins is for). AVA1 is `Advanced` and never first.
 
-The fork adds its preview catalog before the official catalog on new Hubs. Hubs with
-an explicit repository list keep it. The built-in pins cover Matter and Apple TV
-even without the preview catalog. Other devices use the Hub's marketplace.
+All plugins — including Matter and Apple TV — come from the Hub's official signed marketplace.
 A suggested plugin the marketplace lacks says `not_offered`; when the Hub's repositories
 (`api::repositories`) lack the official one, `add_repository_offer` and `api::add_repository`.
 
