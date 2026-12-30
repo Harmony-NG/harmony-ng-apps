@@ -124,15 +124,34 @@ pub struct HubInfo {
     pub health: Option<Snapshot>,
     /// Why this release does not fit on it now.
     pub no_room: Option<String>,
+    /// Kernel module packages the Hub uses (`KPKG_WANTED_CMD`), refused until `hng-core` installs them.
+    pub kpkg_wanted: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Online {
     pub release: hng_core::release::stable::Stable,
     pub bridge: bool,
-    pc: std::sync::Arc<std::sync::OnceLock<hng_core::release::stable::HubFiles>>,
     backup: std::sync::Arc<std::sync::OnceLock<hng_core::hub::update_plugins::Saved>>,
     from: String,
+}
+
+fn bundle_platform() -> &'static str {
+    let manifest = install::bundle_manifest();
+    let Ok(pins) = serde_json::from_str::<std::collections::BTreeMap<String, String>>(manifest)
+    else {
+        return "unknown";
+    };
+    let Some(pin) = pins.get("bin/platform") else {
+        return "unknown";
+    };
+    if *pin == hng_core::remote::identity::sha256_hex(b"v4-time64\n") {
+        "v4-time64"
+    } else if *pin == hng_core::remote::identity::sha256_hex(b"v4\n") {
+        "v4"
+    } else {
+        "unknown"
+    }
 }
 
 fn upgrade_route(platform: &str, current: &str, latest: &str, bridge_ready: bool) -> Option<bool> {
@@ -157,46 +176,10 @@ fn upgrade_route(platform: &str, current: &str, latest: &str, bridge_ready: bool
 
 impl HubInfo {
     pub fn check_stable(&mut self) -> Result<(), Stop> {
-        use hng_core::release::stable::{Failure, Stable};
+        // Online release checks stay disabled until hng-core switches to official
+        // Harmony-NG channels and keys; Setup uses only its verified official bundle.
         self.stable_version = None;
         self.online = None;
-        let Some(from) = self.version.as_deref() else {
-            return Ok(());
-        };
-        if self.mode != Mode::Current || self.unit.is_none() {
-            return Ok(());
-        }
-        let release = match Stable::latest() {
-            Ok(release) => release,
-            Err(Failure::Offline) if usb_address(&self.address) => return Err(Stop::new(
-                "Connect this computer to the internet",
-                "Setup needs to verify the latest signed release. The Hub can stay offline.")),
-            Err(Failure::Offline) => return Ok(()),
-            Err(Failure::Invalid) => return Err(Stop::new(
-                "Stable firmware could not be verified",
-                "Check the release signature and platform before trying again. No changes were made.",
-            )),
-        };
-        if release.hub_ready() {
-            self.stable_version = Some(release.version().to_owned());
-        }
-        if let Some(bridge) =
-            upgrade_route(&self.platform, from, release.version(), self.bridge_ready)
-        {
-            if !release.hub_ready() {
-                return Err(Stop::new(
-                    "Incomplete Hub release",
-                    "The signed manifest is missing required Hub files.",
-                ));
-            }
-            self.online = Some(Online {
-                release,
-                bridge,
-                pc: Default::default(),
-                backup: Default::default(),
-                from: from.to_owned(),
-            });
-        }
         Ok(())
     }
 
@@ -234,14 +217,14 @@ impl HubInfo {
         }
         let Some(current) = self.version.as_deref() else {
             return Some(if self.mode == Mode::Current {
-                "This Hub is already on Linux 6.18 and waiting to finish installation. Go back, choose Other connections → Pro 2400 over LAN, and enter this address to finish setup."
+                "This Hub is already on Linux 6.18 and waiting to finish installation. Use the official Harmony-NG installer from github.com/Harmony-NG/harmony-ng/releases to finish setup."
             } else {
                 "Setup couldn't read the installed Harmony-NG version. Check this Hub before upgrading."
             });
         };
         let Some(base) = harmony_ng_4(current) else {
             return Some(
-                "This upgrade supports Harmony-NG 4.x on v4 Hubs. Keep your current installation.",
+                "This upgrade supports Harmony-NG 4.x on v4-time64 Hubs. Keep your current installation.",
             );
         };
         if let Some(online) = &self.online {
@@ -257,10 +240,22 @@ impl HubInfo {
             }
             return None;
         }
-        // Before the platform: a Hub moved to the Linux 6.18 system ("v4-time64", 4.0.8 and
-        // later) is newer than an older Setup's bundle, and that, not the platform, is the news.
+        // Before the platform: a Hub newer than this Setup's bundle should be told so.
         if hng_core::hub::plugins::compare_versions(base, install::preview_version()).is_gt() {
             return Some(NEWER_THAN_BUNDLE);
+        }
+        let expected_platform = bundle_platform();
+        if expected_platform == "v4-time64" {
+            if self.platform == "v4" {
+                return Some("This Hub runs the older v4 platform, while this Setup bundles the v4-time64 system. Use the official Harmony-NG installer from github.com/Harmony-NG/harmony-ng/releases to cross platforms safely.");
+            }
+            if self.platform != "v4-time64" {
+                return Some("This package requires the v4-time64 platform. Setup couldn't confirm a match. Use the official Harmony-NG installer from github.com/Harmony-NG/harmony-ng/releases to recover or update safely.");
+            }
+            if !self.kpkg_wanted.is_empty() {
+                return Some("This Hub uses USB kernel driver packages (USB storage, USB Wi-Fi, or USB Bluetooth) that this Setup version cannot install yet. Use the official Harmony-NG installer from github.com/Harmony-NG/harmony-ng/releases.");
+            }
+            return None;
         }
         if self.platform == "v4-time64" {
             return Some("This Hub runs the Linux 6.18 system, and the release in this Setup is for the older system. Update it from the Hub's web page: Settings, Hub, Software update.");
@@ -335,7 +330,23 @@ fn platform_of(markers: &str) -> &'static str {
 }
 
 /// Shown when the Hub runs a newer Harmony-NG than the release this Setup carries.
-pub const NEWER_THAN_BUNDLE: &str = "Your Hub is newer than the files included with Setup. Setup will keep your installed version. Check your internet connection and try again to check for a newer release.";
+pub const NEWER_THAN_BUNDLE: &str = "Your Hub is newer than the official release included with Setup. Setup will keep your installed version. Use the Hub's Software update or the official installer from github.com/Harmony-NG/harmony-ng/releases.";
+
+/// Verbatim from Harmony-NG/harmony-ng `tools/install_kernel6.py` (`KPKG_WANTED_CMD`):
+/// lists kernel module packages (usb-storage, usb-wifi, usb-wifi6, usb-bluetooth) this Hub uses.
+const KPKG_WANTED_CMD: &str = r#"{ b=$(cat /usr/lib/kernel6/kpkg.build 2>/dev/null); if [ -n "$b" ]; then for f in /cache/kernel6/pkg/$b/*/PACKAGE; do [ -f "$f" ] && { n=$(sed -n 's/^name=//p' "$f"); [ "$n" = usb-storage ] && [ ! -s /cache/kernel6/usb-storage ] || echo "$n"; }; done; fi; cat /cache/kernel6/kpkg-wanted 2>/dev/null; [ -s /cache/kernel6/usb-storage ] && echo usb-storage; [ -f /data/harmony/ethernet.conf ] && tr -d '\r"' < /data/harmony/ethernet.conf | grep -qx 'USB_WIFI_ADAPTER=1' && { d=$(cat /tmp/harmony_wifi_adapter /tmp/harmony_usb_wifi_pkg_missing 2>/dev/null | sed -n 1p); p=; [ -n "$d" ] && p=$(awk -v m="/$d.ko" 'substr($2, length($2) - length(m) + 1) == m { print $1; exit }' /usr/lib/kernel6/kpkg.index 2>/dev/null); echo "${p:-usb-wifi}"; }; grep -o '"id"[[:space:]]*:[[:space:]]*"[a-z0-9]*"' /data/harmony/config/bt_adapters.json 2>/dev/null | grep -qv '"default"' && echo usb-bluetooth; } | { if grep -q 'harmony\.usb=' /proc/cmdline; then cat; else grep -vx usb-wifi6; fi; }; true"#;
+
+fn parse_kpkg_wanted(output: &str) -> Vec<String> {
+    let mut pkgs: Vec<String> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    pkgs.sort();
+    pkgs.dedup();
+    pkgs
+}
 
 /// "4.1.2" from "v4.1.2-rc1+abc", when it is a Harmony-NG 4.x.y version.
 fn harmony_ng_4(version: &str) -> Option<&str> {
@@ -376,6 +387,7 @@ pub fn look(
             version: Some("4.0.0".to_owned()),
             health: Some(simulated_health("4.0.0", false)),
             no_room: None,
+            kpkg_wanted: Vec::new(),
         });
     }
     #[cfg(desktop_owner)]
@@ -418,6 +430,11 @@ pub fn look(
     let no_room = health
         .as_ref()
         .and_then(|health| no_room(&mut session, health).ok().flatten());
+    let kpkg_wanted = if mode == Mode::Current && platform == "v4-time64" {
+        parse_kpkg_wanted(&run(&mut session, KPKG_WANTED_CMD)?)
+    } else {
+        Vec::new()
+    };
     let unit = UnitId::from_session(&mut session).map_err(|e| install::ssh_stop(&e))?;
     #[cfg(not(desktop_owner))]
     if let Some(unit) = unit {
@@ -442,6 +459,7 @@ pub fn look(
         version,
         health,
         no_room,
+        kpkg_wanted,
     })
 }
 
@@ -728,21 +746,7 @@ pub fn run(
         install::verify_update_bundle()?;
     }
     match phase {
-        Phase::Reach => {
-            let reached = reach(target)?;
-            if usb_address(&target.address) {
-                if let Some(o) = target.online.as_ref().filter(|o| o.pc.get().is_none()) {
-                    progress(format!(
-                        "downloading and verifying {} on this computer",
-                        o.release.version()
-                    ));
-                    let files=o.release.hub_files(true).map_err(|_| Stop::new(
-                        "Could not verify the USB update","Check this computer's internet connection and try again. Nothing was written."))?;
-                    let _ = o.pc.set(files);
-                }
-            }
-            Ok(reached)
-        }
+        Phase::Reach => reach(target),
         Phase::SetupBackup => back_up_setup(target, progress),
         Phase::SystemUpdate if target.online.as_ref().is_some_and(|o| !o.bridge) => {
             Ok(Ran::done("The signed updater will check the system images"))
@@ -755,18 +759,9 @@ pub fn run(
                 let version = online.release.version();
                 progress(format!("waiting for signed {version} and the Hub services"));
                 let checked = wait_verified(target, version)?;
-                let (mut session, setup) = target.connect()?;
+                let (mut session, _setup) = target.connect()?;
                 if Some(recovery_unit(&mut session)?) != target.unit {
                     return Err(install::identity_stop());
-                }
-                if usb_address(&target.address) {
-                    progress("checking the Hub's icons after restart".into());
-                    usb_icons(target, &setup.folder)?.restore(&mut session).map_err(|_| {
-                        Stop::new(
-                            "Hub updated, icon recovery needs attention",
-                            "Keep this Setup folder and reconnect the same Hub. Check again to finish restoring its icons.",
-                        )
-                    })?;
                 }
                 progress("checking plugin programs after restart".into());
                 online.backup.get().ok_or_else(install::identity_stop)?
@@ -956,7 +951,7 @@ pub(crate) fn verified_session(target: &Target) -> Result<ssh::Session, Stop> {
         )
         .map_err(|e| install::ssh_stop(&e))?;
     if !report.success() || !fork_files_match(&report.stdout_text(), target.online.as_ref()) {
-        return Err(Stop::new("Couldn’t verify the avias8 release",
+        return Err(Stop::new("Couldn’t verify the Harmony-NG release",
             "The Hub answered, but Setup couldn’t confirm both Hub and radio files. Your local backup is preserved."));
     }
     Ok(session)
@@ -1208,18 +1203,6 @@ fn accepts_check(bytes: &[u8], local: &str, expected: &str) -> bool {
         && report["remote_version"] == expected
 }
 
-fn usb_icons(target: &Target, folder: &Path) -> Result<hng_core::hub::update_icons::Reserve, Stop> {
-    Ok(hng_core::hub::update_icons::Reserve::new(
-        target.unit.ok_or_else(install::identity_stop)?,
-        &writable_backups(folder)?,
-    ))
-}
-
-struct UsbCache {
-    dir: String,
-    icons: Option<String>,
-}
-
 /// Keep the platform crossing inside the Hub's signed updater. Never copy
 /// time64 executables directly onto a running 32-bit-time system.
 fn update_online(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ran, Stop> {
@@ -1245,101 +1228,16 @@ fn update_online(target: &Target, progress: &mut dyn FnMut(String)) -> Result<Ra
     } else {
         &online.from
     };
-    let usb = usb_address(&target.address);
-    progress(if usb {
-        format!("sending signed {version} over USB")
-    } else {
-        format!("checking signed stable {version} from the Hub")
-    });
-    let (mut session, setup) = target.connect()?;
+    progress(format!("checking signed stable {version} from the Hub"));
+    let (mut session, _setup) = target.connect()?;
     if Some(recovery_unit(&mut session)?) != target.unit {
         return Err(install::identity_stop());
     }
-    let cache = if usb {
-        progress("saving the Hub's icons on this computer".into());
-        let icons = usb_icons(target, &setup.folder)?
-            .save_for_usb(&mut session)
-            .map_err(|e| update_stop(&e))?;
-        let dir = send_usb(
-            &mut session,
-            online.pc.get().ok_or_else(install::identity_stop)?,
-            progress,
-        )?;
-        Some(UsbCache { dir, icons })
-    } else {
-        None
-    };
-    let result = apply_reviewed(
-        &mut session,
-        source,
-        local,
-        version,
-        cache.as_ref(),
-        progress,
-    );
-    if let Some(cache) = cache {
-        let _ = session.exec(&format!("rm -rf '{}'", cache.dir), b"", Duration::from_secs(8));
-    }
-    result
+    apply_reviewed(&mut session, source, local, version, progress)
 }
 
 pub(crate) fn usb_address(address: &str) -> bool {
     cfg!(desktop_owner) && address == "192.168.7.1"
-}
-
-fn cache_path(path: &str) -> bool {
-    path.strip_prefix("/tmp/setup-files.")
-        .is_some_and(|id| id.len() == 6 && id.bytes().all(|c| c.is_ascii_alphanumeric()))
-}
-
-fn send_usb(
-    session: &mut dyn Remote,
-    files: &hng_core::release::stable::HubFiles,
-    progress: &mut dyn FnMut(String),
-) -> Result<String, Stop> {
-    let need = files
-        .values()
-        .map(|v| v.len().div_ceil(1024))
-        .sum::<usize>()
-        + 1024;
-    let cmd = format!(
-        r#"free=$(df -k /tmp | awk 'END {{print $4}}')
-ram=$(awk '/^MemAvailable:/ {{print $2}}' /proc/meminfo)
-[ "$free" -ge {need} ] && [ "$ram" -ge {} ] && mktemp -d /tmp/setup-files.XXXXXX"#,
-        need + 4096
-    );
-    let result = session
-        .exec(&cmd, b"", Duration::from_secs(15))
-        .map_err(|e| install::ssh_stop(&e))?;
-    let dir = result.stdout_text().trim().to_owned();
-    if !result.success() || !cache_path(&dir) {
-        return Err(Stop::new(
-            "Not enough temporary memory on the Hub",
-            "Restart the Hub and try again. Setup kept your backup.",
-        ));
-    }
-    for (i, (name, data)) in files.iter().enumerate() {
-        progress(format!(
-            "verifying USB transfer {} of {}",
-            i + 1,
-            files.len()
-        ));
-        let hash = hng_core::remote::identity::sha256_hex(data);
-        let cmd = format!(
-            r#"cd '{dir}' && mkdir -p kernel6/pkg && cat > '{name}' && [ "$(sha256sum '{name}' | cut -d' ' -f1)" = "{hash}" ]"#
-        );
-        if !session
-            .exec(&cmd, data, Duration::from_secs(120))
-            .is_ok_and(|o| o.success())
-        {
-            let _ = session.exec(&format!("rm -rf '{dir}'"), b"", Duration::from_secs(8));
-            return Err(Stop::new(
-                "USB transfer interrupted",
-                "Reconnect the same Hub and try again. Setup kept your backup.",
-            ));
-        }
-    }
-    Ok(dir)
 }
 
 fn apply_reviewed(
@@ -1347,21 +1245,17 @@ fn apply_reviewed(
     source: &str,
     local: &str,
     version: &str,
-    cache: Option<&UsbCache>,
     progress: &mut dyn FnMut(String),
 ) -> Result<Ran, Stop> {
-    let check = run_updater(session, source, false, cache).map_err(|e| install::ssh_stop(&e))?;
+    let check = run_updater(session, source, false).map_err(|e| install::ssh_stop(&e))?;
     if !check.success() || !accepts_check(&check.stdout, local, version) {
-        if cache.is_some() {
-            return Err(Stop::new("The USB Hub did not confirm the update", format!("Expected {local} on the Stable channel and signed {version}. Your backup is preserved.")));
-        }
         return Err(Stop::new(format!("The Hub could not confirm stable {version}"),
             format!("Check the Hub's internet access and Stable channel. The expected starting version is {local}. Your backup is preserved.")));
     }
     progress(format!(
         "installing signed {version} with temporary space for plugin programs"
     ));
-    match run_updater(session, source, true, cache) {
+    match run_updater(session, source, true) {
         Ok(out) if out.success() => Ok(Ran::done(format!(
             "signed {version} sent, checking restart"
         ))),
@@ -1382,24 +1276,14 @@ fn run_updater(
     session: &mut dyn Remote,
     source: &str,
     apply: bool,
-    cache: Option<&UsbCache>,
 ) -> Result<ssh::Output, ssh::SshError> {
     let hash = hng_core::remote::identity::sha256_hex(UPDATER);
     let action = if apply { "apply" } else { "check" };
-    let transport = cache
-        .map(|cache| {
-            format!(
-                "HNG_SETUP_CACHE='{}' HNG_SETUP_SOURCE='{source}' HNG_SETUP_ICONS='{}' ",
-                cache.dir,
-                cache.icons.as_deref().unwrap_or_default()
-            )
-        })
-        .unwrap_or_default();
     let cmd = format!(
         r#"f=$(mktemp /tmp/setup-ota.XXXXXX) || exit 1
 trap 'rm -f "$f"' EXIT
 cat > "$f" && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "{hash}" ] || exit 1
-{transport}sh "$f" {action} '{source}' </dev/null"#
+sh "$f" {action} '{source}' </dev/null"#
     );
     session.exec(
         &cmd,
@@ -1943,26 +1827,22 @@ mod tests {
 
     #[test]
     fn stable_upgrade_respects_platform_and_downgrade_guards() {
-        assert_eq!(upgrade_route("v4", "4.0.2", "4.1.2", false), Some(true));
-        assert_eq!(upgrade_route("v4", "4.0.5", "4.1.2", false), Some(true));
+        assert_eq!(bundle_platform(), "v4-time64");
+        assert_eq!(upgrade_route("v4", "4.0.0", "4.2.0", false), Some(true));
+        assert_eq!(upgrade_route("v4", "4.1.3", "4.2.0", false), Some(true));
         assert_eq!(
-            upgrade_route("v4-time64", "4.0.9", "4.1.2", false),
+            upgrade_route("v4-time64", "4.0.1", "4.2.0", false),
             Some(false)
         );
-        assert_eq!(upgrade_route("v4", "4.0.5", "4.1.2", true), Some(false));
-        assert_eq!(upgrade_route("v4", "4.0.6", "4.1.2", false), Some(false));
-        assert!(cache_path("/tmp/setup-files.aB3Def"));
-        assert!(!cache_path("/tmp/setup-files.abc/.."));
-        assert!(!cache_path("/tmp/setup-files.abc'de"));
-        assert_eq!(upgrade_route("v4", "4.0.2", "4.1.2", true), Some(true));
+        assert_eq!(upgrade_route("v4", "4.1.3", "4.2.0", true), Some(false));
+        assert_eq!(upgrade_route("v4", "4.0.0", "4.2.0", true), Some(true));
         for (platform, current) in [
-            ("v4", "4.0.9"),
-            ("unknown", "4.0.5"),
+            ("unknown", "4.1.3"),
             ("v4", "3.9.9"),
-            ("v4-time64", "4.1.2"),
-            ("v4-time64", "4.1.3"),
+            ("v4-time64", "4.2.0"),
+            ("v4-time64", "4.2.1"),
         ] {
-            assert_eq!(upgrade_route(platform, current, "4.1.2", false), None);
+            assert_eq!(upgrade_route(platform, current, "4.2.0", false), None);
         }
     }
 
@@ -2058,6 +1938,7 @@ mod tests {
 
     #[test]
     fn upgrade_requires_compatible_platform_identity_and_version() {
+        assert_eq!(bundle_platform(), "v4-time64");
         let mut hub = HubInfo {
             bridge_ready: false,
             stable_version: None,
@@ -2068,16 +1949,28 @@ mod tests {
             address: String::new(),
             tag: String::new(),
             mode: Mode::Current,
-            platform: "v4".into(),
+            platform: "v4-time64".into(),
             kernel: String::new(),
             version: Some(install::preview_version().into()),
             health: None,
             no_room: None,
+            kpkg_wanted: Vec::new(),
         };
         let release = Some(install::preview_version());
         assert!(hub.upgrade_issue(Backend::Usb, release).is_some());
         assert!(hub.upgrade_issue(Backend::Simulated, None).is_some());
         assert!(hub.upgrade_issue(Backend::Simulated, release).is_none());
+        hub.kpkg_wanted = vec!["usb-storage".into()];
+        assert!(hub
+            .upgrade_issue(Backend::Simulated, release)
+            .unwrap()
+            .contains("USB kernel driver packages"));
+        hub.kpkg_wanted = vec!["usb-wifi".into()];
+        assert!(hub
+            .upgrade_issue(Backend::Simulated, release)
+            .unwrap()
+            .contains("github.com/Harmony-NG/harmony-ng/releases"));
+        hub.kpkg_wanted.clear();
         hub.version = Some(newer_preview_version().expect("numeric release"));
         assert!(hub
             .upgrade_issue(Backend::Simulated, release)
@@ -2087,14 +1980,17 @@ mod tests {
             hub.version = Some(bad.into());
             assert!(hub.upgrade_issue(Backend::Simulated, release).is_some());
         }
-        hub.version = Some("v4.0.0".into());
+        hub.version = Some("v4.0.1".into());
         assert!(hub.upgrade_issue(Backend::Simulated, release).is_none());
-        for other in ["v4-time64", ""] {
-            hub.platform = other.into();
-            assert!(hub.upgrade_issue(Backend::Simulated, release).is_some());
-        }
-        // A Hub already on the 6.18 system with a newer release (Stephen's 4.1.2 against
-        // Setup's 4.0.5): told it is newer, not that the platform is unconfirmed.
+        // Older v4 platform Hubs must not receive a v4-time64 bundle directly.
+        hub.platform = "v4".into();
+        assert!(hub
+            .upgrade_issue(Backend::Simulated, release)
+            .unwrap()
+            .contains("official Harmony-NG installer"));
+        hub.platform = "".into();
+        assert!(hub.upgrade_issue(Backend::Simulated, release).is_some());
+        // A Hub newer than this Setup's bundle reports newer-than-bundle regardless of platform.
         hub.platform = "v4-time64".into();
         hub.version = Some(newer_preview_version().expect("numeric release"));
         assert_eq!(
@@ -2106,16 +2002,11 @@ mod tests {
             hub.upgrade_issue(Backend::Simulated, release),
             Some(NEWER_THAN_BUNDLE)
         );
-        hub.version = Some(install::preview_version().into());
-        hub.platform = "v4-time64".into();
-        assert!(hub
-            .upgrade_issue(Backend::Simulated, release)
-            .unwrap()
-            .contains("6.18"));
     }
 
     #[test]
     fn current_version_requires_a_confirmed_release_and_a_matching_hub() {
+        let newer = newer_preview_version().expect("numeric release");
         let mut hub = HubInfo {
             bridge_ready: false,
             stable_version: None,
@@ -2128,12 +2019,13 @@ mod tests {
             mode: Mode::Current,
             platform: "v4-time64".into(),
             kernel: String::new(),
-            version: Some("4.1.2".into()),
+            version: Some(newer.clone()),
             health: None,
             no_room: None,
+            kpkg_wanted: Vec::new(),
         };
         assert!(!hub.matches_stable());
-        hub.stable_version = Some("4.1.2".into());
+        hub.stable_version = Some(newer.clone());
         assert!(hub.matches_stable());
         // A successful version check never enables writing the older bundle.
         assert!(hub
@@ -2143,7 +2035,7 @@ mod tests {
             hub.version = Some(version.into());
             assert!(!hub.matches_stable());
         }
-        hub.version = Some("v4.1.2".into());
+        hub.version = Some(format!("v{newer}"));
         assert!(hub.matches_stable());
         hub.platform = "v4".into();
         assert!(!hub.matches_stable());

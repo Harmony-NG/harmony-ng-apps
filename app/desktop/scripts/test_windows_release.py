@@ -118,8 +118,8 @@ class ReleaseTests(unittest.TestCase):
                 guide = release.setup.owner_guide(mac=target.startswith("macos"), target=target)
                 self.assertIn("Setup looks for USB and LAN Hubs", guide)
                 self.assertIn("Choose Install Harmony-NG", guide)
-                self.assertIn("Other connections, then Pro 2400", guide)
-                self.assertIn(f"beside {program}.", guide)
+                self.assertIn("Pro 2400 over Ethernet currently requires the official installer", guide)
+                self.assertIn(program, guide)
                 self.assertIn("Home Assistant", guide)
                 self.assertNotIn("Choose Set up Hub", guide)
                 if target.startswith("linux"):

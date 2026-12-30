@@ -281,8 +281,9 @@ checkout, including firmware tampering, simulated installs, a loopback Hub and s
 X11 and Wayland sessions. The build does not access physical USB devices or publish a release.
 
 To build from this source on the target CPU, install the build and test dependencies from
-the workflow. The script needs the runtime archive `setup-runtime-v4.0.5.zip` in `app/desktop`. No
-official release has it yet, so a full package can't be built from this repository alone. From
+the workflow. The script needs the prepared runtime archive `setup-runtime-v4.1.3.zip` in
+`app/desktop` (prepared from the official `v4.1.3` Hub and Remote ZIPs from
+`Harmony-NG/harmony-ng` via `python3 -B scripts/upgrade_runtime.py prepare`). From
 `app/desktop`, run the following. The script verifies the archive against its pinned SHA-256 before
 unpacking `Hub files` and `Remote files`.
 
@@ -290,7 +291,7 @@ unpacking `Hub files` and `Remote files`.
 python3 -B scripts/windows_release.py photos --folder target/remote-photos
 export HNG_REMOTE_PHOTOS="$PWD/target/remote-photos"
 cargo build --release --features owner-setup,companion --bins --locked
-python linux/package.py package setup-runtime-v4.0.5.zip
+python linux/package.py package setup-runtime-v4.1.3.zip
 linux/check-packages.sh target/downloads
 ```
 
@@ -445,9 +446,9 @@ python -B scripts/test_package_setup.py
 python -B scripts/package_setup.py --output target/downloads
 ```
 
-The script downloads the fork's Hub 4.0.2 prerelease ZIP from the
-`hub-v4.0.2` tag. Before publication or for an offline build
-pass `--hub-zip PATH` pointing to the original ZIP. Both paths check the SHA-256 before
+The script downloads the official `Harmony-NG/harmony-ng` Hub `v4.1.3` and Remote `v4.1.3`
+release ZIPs. Before publication or for an offline build pass `--hub-zip PATH` and
+`--remote-zip PATH` pointing to the verified archives. Both paths check the SHA-256 before
 extraction. Update `assets/hub-version.txt` and the digest together when changing payloads. Keep
 `Cargo.toml` and the Mac short version in `macos/Info.plist` in sync.
 
@@ -551,20 +552,21 @@ can reach the bridge from their home apps.
 
 ### Firmware channels
 
-The Hub and remote use the avias8 update channels and release public key.
-This candidate requires a signed feed before wireless updates will be available.
-Setup pins Apple TV 1.1.2 and Matter 0.3.1 from avias8. Newer installed versions stay in place. Other devices can use community catalogs. Removing a plugin deletes its saved data and may require pairing again.
+The Hub and remote use the official `Harmony-NG/harmony-ng` update channels and release public keys.
+Setup pins Apple TV 1.1.2 and Matter 0.3.1 from avias8 (to be moved to the official plugin catalog in Point 2). Newer installed versions stay in place. Other devices can use community catalogs. Removing a plugin deletes its saved data and may require pairing again.
 
 ### Upgrade an existing Harmony-NG Hub
 
 Choose **Upgrade Harmony-NG** on the first screen. Use a computer with the Hub’s
 existing owner key on the same network. Select a discovered Hub or type its address.
-The app supports v4 Harmony-NG 4.x installations on the current partition layout, up
-to the bundled version. A matching version number alone does not prove which build
+The app supports `v4-time64` Harmony-NG 4.x installations on the current partition layout, up
+to the bundled version (Hubs on the older `v4` platform should use the official installer from
+`Harmony-NG/harmony-ng` to cross platforms safely; 32 MB Hubs on 4.0.1 to 4.1.1 also need one
+install from a computer). A matching version number alone does not prove which build
 is installed. An older layout, a newer release or a different platform needs separate review.
 
 1. Check the address and target release. **Back up and upgrade** saves the Hub settings
-   on this computer, compares the system images and deploys the bundled avias8 files.
+   on this computer, compares the system images and deploys the bundled official Harmony-NG files.
    Keep the Hub powered. A retry after only the final check failed repeats verification
    without rewriting firmware. Setup checks the Hub identity, reported version, and
    pinned SHA-256 digests of the Hub and RF programs.
@@ -662,7 +664,9 @@ cargo build --release  # target/release/harmony-ng-setup(.exe), no console windo
 ### macOS
 
 For a local universal owner build, use the pinned setup runtime directory
-containing `setup-runtime-v4.0.5.zip`, Xcode and Python 3.11 or later.
+containing `setup-runtime-v4.1.3.zip` (or omit `--runtime` so `release-mac.sh` downloads the
+official `v4.1.3` Hub and Remote ZIPs from `Harmony-NG/harmony-ng` and prepares it), Xcode and
+Python 3.11 or later.
 Run the following from `app/desktop` with both Rust Mac targets installed.
 Leave signing credentials unset for an ad hoc local build.
 

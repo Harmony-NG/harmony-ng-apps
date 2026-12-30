@@ -1,13 +1,13 @@
 # Windows Setup previews
 
-Windows Setup preview builds the unsigned Windows x64 download for the avias8 fork.
+Windows Setup preview builds the unsigned Windows x64 download using official `Harmony-NG/harmony-ng` firmware.
 
 **Logitech firmware requires existing owner access.** Setup can detect an untouched Hub by USB but cannot give the PC access. The Hub must already accept its Harmony owner key over SSH. This preview does not create keys or enable SSH. Avoid changing a Hub if you depend on a touchscreen still running Logitech software.
 
 | Your equipment | What to choose |
 | --- | --- |
 | Supported Logitech Hub that accepts this PC’s owner key | **Set up Hub** over a USB data cable. Confirm the target and Wi-Fi, choose whether to import devices and activities, then review the installation. Choose **Back up settings**, open the verified file location, then **Stop here** to keep the copy. Only **Continue installation** can proceed to firmware installation. |
-| Compatible v4 Hub already on Harmony-NG 4.x through 4.0.5 | **Upgrade Harmony-NG** over the same local network with the owner key. Choose **Manage a Hub** to skip firmware changes. |
+| Compatible `v4-time64` Hub already on Harmony-NG 4.x through 4.1.3 | **Upgrade Harmony-NG** over the same local network with the owner key. Choose **Manage a Hub** to skip firmware changes. (Hubs on the older `v4` platform, and 32 MB Hubs on 4.0.1 to 4.1.1, should use the official installer from `Harmony-NG/harmony-ng`.) |
 | Touchscreen already on Harmony-NG | **Update a remote** with the remote’s owner key, USB networking and OpenSSH Client. Hub installation never updates a remote. |
 | Companion or Smart Control | Pair and test buttons directly in **Remotes**. No touchscreen update is required. |
 
@@ -33,7 +33,7 @@ Setup includes the touchscreen updater. Keep the verified Remote files and Hub f
 
 ## What triggers a build
 
-| Event in avias8/harmony-ng | Result |
+| Event in Harmony-NG/harmony-ng-apps | Result |
 | --- | --- |
 | Relevant push to `main` | Windows checks and a candidate ZIP with SHA-256 in Actions for 14 days |
 | Manual run, once the workflow is on the default branch | Same candidate, never publishes |
@@ -44,17 +44,15 @@ X.Y.Z is the **desktop** version from Cargo.toml and N is a positive integer. Re
 
 ## One-time input for each firmware version
 
-The build downloads one public runtime archive from a dedicated GitHub release on the same fork. Prepare it once per firmware version on a trusted machine from the reviewed Hub and remote archives. Keep the output outside the repository. The preparation step checks both source hashes and emits a filtered Hub inventory and the pinned remote payload. Each build independently checks every name and hash. No firmware signing key is required on GitHub.
+Prepare the runtime archive once per official `Harmony-NG/harmony-ng` firmware release on a trusted machine from the reviewed official `harmony-hub-v<VER>.zip` and `harmony-remote-v<VER>.zip` archives. Keep the output outside the repository. The preparation step checks both source SHA-256 digests and emits a filtered Hub inventory and the pinned remote payload. Each build independently checks every name and hash. No firmware signing key is required on GitHub.
 
-A Hub release published only as a signed update needs its archive composed first. Put `hub_ota.tar.gz`, `manifest.json`, `manifest.json.sig` and the reviewed `harmony-hub-v4.0.2.zip` in `$source` and run `upgrade_runtime.py compose --source $source --output $source` (requires `cryptography`). It verifies the release signature, keeps the kernel, root file system and recovery tools of the reviewed archive, and prints the digest for `HUB_SHA`. Copy `hub-files.json` to `assets` after review.
-
-From the repository root, with `$source` containing both reviewed firmware ZIPs and `$dest` a clean output directory, run
+From the repository root, with `$source` containing both reviewed official firmware ZIPs and `$dest` a clean output directory, run
 
 ```powershell
 python -B app/desktop/scripts/upgrade_runtime.py prepare --source $source --output $dest
 ```
 
-The Hub and touchscreen packages have separate versions and digests. The runtime is named after its Hub version, and a Hub release never changes the touchscreen pin. For Hub 4.0.5 with touchscreen 4.0.2 the expected asset is `setup-runtime-v4.0.5.zip` under `setup-runtime-v4.0.5`. After explicit owner approval for this input, attach it to a full release with that name, published with `--latest=false`. Hubs look for updates in the latest release, so that must stay the Hub firmware. Clearly label it as a build input. Never upload the source installation archives, a working Hub folder, backups or signing material in its place. Publish this input before the first workflow run. Missing or altered inputs stop the build.
+The Hub and touchscreen packages have separate versions and digests. The runtime is named after its Hub version, and a Hub release never changes the touchscreen pin. For official Hub `4.1.3` with touchscreen `4.1.3` the prepared archive is `setup-runtime-v4.1.3.zip`. Never upload the source installation archives, a working Hub folder, backups or signing material in its place. Missing or altered inputs stop the build.
 
 ## Local rehearsal
 

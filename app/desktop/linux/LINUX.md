@@ -1,8 +1,8 @@
 # Harmony-NG for Linux 0.61.0 · Preview 1
 
-This download includes **Setup** and **Companion**. Setup is a pure-Rust unified end-to-end installer for standard Logitech Harmony Hubs (detection, optional stock firmware updates, 2.4 GHz Wi-Fi setup, automatic USB SSH enablement, verified `/cache` & `/data` backup, Linux 6.18 switch, and Harmony-NG 4.0.2 deployment), plus upgrades and management for existing Harmony-NG v4 Hubs. See the visual walkthrough. Companion controls an existing Harmony-NG Hub over your local network.
+This download includes **Setup** and **Companion**. Setup is a pure-Rust unified end-to-end installer for standard Logitech Harmony Hubs (detection, optional stock firmware updates, 2.4 GHz Wi-Fi setup, automatic USB SSH enablement, verified `/cache` & `/data` backup, Linux 6.18 switch, and Harmony-NG 4.1.3 deployment), plus upgrades and management for existing Harmony-NG `v4-time64` Hubs. See the visual walkthrough. Companion controls an existing Harmony-NG Hub over your local network.
 
-Setup installs Hub firmware 4.0.5. Leave newer Hubs on their current version. Setup and Companion remember sign-ins separately using Linux Secret Service. If secure storage is unavailable, use one-time sign-in.
+Setup installs official Hub firmware 4.1.3. Leave newer Hubs on their current version. Setup and Companion remember sign-ins separately using Linux Secret Service. If secure storage is unavailable, use one-time sign-in.
 
 **Hardware testing preview.** Linux USB detection has been exercised with virtual devices. First installs, upgrades, migration and recovery still need physical testing. Start with a spare Hub or remote, keep a private backup and leave equipment you rely on unchanged. Converting stock firmware can leave a device unable to start. A successful USB check only confirms communication.
 

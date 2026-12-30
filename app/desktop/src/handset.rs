@@ -969,32 +969,9 @@ impl Setup {
                     }
                     #[cfg(not(target_os = "android"))]
                     {
-                        let selected = if action == "check" {
-                            use hng_core::release::stable::{Failure, Stable};
-                            match Stable::latest().and_then(|s| {
-                                if s.digest("bin/arm/remote_ui").is_none() {
-                                    return Ok(None);
-                                }
-                                let ui = s.touchscreen()?;
-                                if hng_core::hub::plugins::compare_versions(
-                                    ui.version(),
-                                    install::remote_version(),
-                                )
-                                .is_lt()
-                                {
-                                    return Ok(None);
-                                }
-                                Ok(Some(Arc::new(ui)))
-                            }) {
-                                Ok(image) => image,
-                                Err(Failure::Offline) => None,
-                                Err(Failure::Invalid) => {
-                                    return (Err("signature".to_owned()), None)
-                                }
-                            }
-                        } else {
-                            selected
-                        };
+                        // Online touchscreen lookup stays disabled until hng-core uses official
+                        // Harmony-NG channels and keys; use the verified bundled files only.
+                        let selected = if action == "check" { None } else { selected };
                         let result = hng_core::hub::backup::harmony_folder()
                             .ok_or("bundle".to_owned())
                             .and_then(|folder| {
@@ -1750,7 +1727,7 @@ impl Setup {
             Page::Ready(_) if cfg!(target_os = "android") => (format!("Update your Harmony {model}?"),
                 "Setup will verify a private backup on this device, install the matching software and restart the remote. Leave it connected until verification finishes.", "Back up and update"),
             Page::Ready(_) if self.upgrade.is_some() || updates_only() => (format!("Update your Harmony {model}?"),
-                "Install the matching avias8 software. Setup saves and verifies a backup first, then restarts the remote and checks both files. Keep the USB cable connected.", "Back up and update"),
+                "Install the matching Harmony-NG software. Setup saves and verifies a backup first, then restarts the remote and checks both files. Keep the USB cable connected.", "Back up and update"),
             Page::Ready(_) => (format!("Update your Harmony {model}?"),
                 "Setup will back up this remote on your computer, install the matching software and restart it. Keep it connected until verification finishes.", "Install on remote"),
             Page::MovingSystem(_) => ("Moving the remote to Linux 6.18".to_owned(),
@@ -1760,7 +1737,7 @@ impl Setup {
             Page::Installing(_) => ("Installing remote software".to_owned(),
                 "Backing up, installing and verifying. Leave Setup open, keep the cable connected and keep your computer awake.", "Installing…"),
             Page::Done(_) if self.upgrade.is_some() => (format!("Harmony {model} updated"),
-                "Setup verified the avias8 software. Disconnect the remote and press a button on the next screen. If it works, you can keep the existing pairing.", "Test buttons"),
+                "Setup verified the Harmony-NG software. Disconnect the remote and press a button on the next screen. If it works, you can keep the existing pairing.", "Test buttons"),
             Page::Done(_) if review => (format!("Harmony {model} installed"),
                 "Setup verified the remote software. You can now disconnect the remote. Keep the Hub connected and review its installation.", "Review Hub install"),
             Page::Done(_) => (format!("Harmony {model} is ready"),

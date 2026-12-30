@@ -36,9 +36,9 @@ They are named without a link.
 - **Core:** all four packages are in the official core repository, but the apps still need the fork's
   `hng-core`. Android passes `hng-remotes` and `hng-plugins` types to `hng-core`, so there they move
   together with it. The official `hng-remotes` also pairs a PS3 remote with
-  `/api/bt-classic-input`, which the Hub software that Setup installs (4.0.5) does not have.
-- **Downloads:** firmware and plugins still come from the fork, checked with the fork's keys. They
-  have to come from the official repositories.
+  `/api/bt-classic-input`, which older Hub bundles did not have (Setup now bundles official `4.1.3`).
+- **Downloads:** Hub and touchscreen firmware and OTA keys now come from official `Harmony-NG/harmony-ng`
+  releases; plugin catalog cleanup is next.
 - **Pictures:** the Harmony pictures are [stand-ins](../app/gpui-ios/README.md#product-images) until
   licensed ones are available.
 - **Windows driver:** `support/core/rndis` includes `rndis.inf` (Acer/FIH) and `RNDIS.cat`
@@ -76,7 +76,7 @@ cargo test --locked --manifest-path app/gpui-android/Cargo.toml -p hng-handset
 ```
 
 One known problem: `pins_match_the_desktop_release` in `hng-handset` fails. The desktop Setup now has
-touchscreen firmware 4.1.2, and the Android app still expects 4.0.2 until its files are reviewed.
+official touchscreen firmware 4.1.3 (`v4-time64`), and the Android app still expects 4.0.2 (`v4`) until its files are reviewed.
 
 On an Apple silicon Mac, `scripts/check-mac.sh` also builds the Apple apps without signing and runs
 their tests that need no simulator.
