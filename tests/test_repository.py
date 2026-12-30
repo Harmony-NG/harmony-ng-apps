@@ -38,6 +38,9 @@ class NativeApps(unittest.TestCase):
                 if name == "gpui-ios":
                     gpui = [p for p in packages if p["name"] == "gpui"]
                     self.assertEqual(len(gpui), 1)
+                    self.assertTrue(
+                        gpui[0]["source"].startswith("git+https://github.com/Harmony-NG/gpui-ios?")
+                    )
                     self.assertTrue(gpui[0]["source"].endswith("#" + SOURCE["gpui_ios_revision"]))
 
     def test_local_cargo_paths_stay_in_this_checkout(self):
