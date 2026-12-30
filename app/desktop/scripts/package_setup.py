@@ -21,7 +21,7 @@ HUB_VERSION = (DESKTOP / "assets/hub-version.txt").read_text("ascii").strip()
 REMOTE_VERSION = (DESKTOP / "assets/remote-version.txt").read_text("ascii").strip()
 HUB_URL = (f"https://github.com/Harmony-NG/harmony-ng/releases/download/v{HUB_VERSION}/"
            f"harmony-hub-v{HUB_VERSION}.zip")
-HUB_SHA = "2d0eca308c51bbb5ee2f5d082dce8faa16c50217a57e92969847b56e74b90ec1"
+HUB_SHA = "50a7fc3e189b24efc258bb55d0351822df126e1fa2ff1cea4a7eeb958c39e578"
 APP = "Harmony-NG Setup"
 MAC_EXE = Path(APP + ".app/Contents/MacOS/harmony-ng-setup")
 WIN_EXE = Path(APP + ".exe")
@@ -120,7 +120,8 @@ def upgrade_guide(label="Unsigned preview"):
         f"Harmony-NG Setup {VERSION} for Windows x64 | {label}\n"
         f"Includes Harmony-NG Hub software {HUB_VERSION} and touchscreen software {REMOTE_VERSION}.\n\n"
         "Only for existing Harmony-NG devices. This cannot convert Logitech firmware.\n"
-        "Use a spare v4 Hub on Harmony-NG 4.x no newer than the included update.\n"
+        "Use a spare v4-time64 Hub on Harmony-NG 4.x no newer than the included update.\n"
+        "32 MB Hubs on 4.0.1 to 4.1.1 need one install from a computer (online updates run out of RAM).\n"
         "This build has not been validated on hardware. Windows may warn about the\n"
         "unknown publisher. Check the ZIP checksum on GitHub before opening Setup.\n\n"
         "1. Extract the whole ZIP into a private, writable folder outside cloud sync.\n"
@@ -207,13 +208,14 @@ USB or LAN
   Manage > Matter guides Apple Home, Google Home, Home Assistant and
   experimental Alexa pairing. Already paired? Choose Add another app.
   Get a temporary code from the current app. Keep your original pairing.
-  Keep this computer online for signed downloads. The USB Hub can stay off Wi-Fi.
+  Keep this computer and the Hub online for updates.
   Leave the cable connected through verification after restart.
   Update remote offers USB updates and checks through a paired Hub.
 
 Pro 2400 over Ethernet
-  Keep the computer online. It downloads the signed {REMOTE_VERSION} system and matching
-  programs. The compact image needs 2,972 KB including the safety margin.
+  Pro 2400 over Ethernet currently requires the official installer from
+  https://github.com/Harmony-NG/harmony-ng/releases until official Pro 2400
+  support is wired into hng-core.
   Keep your original Python backups. To check a previous settings TAR, copy
   golden_hub_backup.tar or stock_hub_backup_latest.tar beside {app}.
   Choose Other connections, then Pro 2400 over LAN. Enter the IPv4 address and check

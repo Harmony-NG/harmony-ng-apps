@@ -16,19 +16,14 @@ RUNTIME = f"setup-runtime-v{setup.HUB_VERSION}.zip"
 REMOTE = "remote.zip"
 # The touchscreen package has its own version and digest. A newer Hub release never changes it.
 REMOTE_VERSION = setup.REMOTE_VERSION
-REMOTE_SHA = "283824d459c2383c88eac331c36b603154d8d1a23ac45f5a89977ccf157df231"
+REMOTE_SHA = "3859be9e121096881bd1ceedc966677143cb6f22a281125679cc1c374864f8a9"
 REMOTE_TAG = f"v{REMOTE_VERSION}"
 REMOTE_URL = (
     f"https://github.com/Harmony-NG/harmony-ng/releases/download/{REMOTE_TAG}/"
     f"harmony-remote-v{REMOTE_VERSION}.zip"
 )
 
-# What `compose` reads: a reviewed Hub archive with the kernel, root file system and recovery
-# tools, and the signed Hub update whose programs replace the ones in it.
-BASE = "harmony-hub-v4.0.1.zip"
-BASE_SHA = "2d0eca308c51bbb5ee2f5d082dce8faa16c50217a57e92969847b56e74b90ec1"
 UPDATE = "hub_ota.tar.gz"
-KEPT = ("kernel6/", "tools/", "deploy_hub.py")
 # The update keeps these in other folders than the Hub archive does.
 MOVED = {"lib/libbearssl.so.0": "bin/libbearssl.so.0", "scripts/platform": "bin/platform"}
 # Names hub_util is also started by.
@@ -105,8 +100,8 @@ def signed_update(source):
         raise ValueError("The Hub update is not signed by the release key")
     review = json.loads(manifest)
     data = (source / UPDATE).read_bytes()
-    if review["version"] != setup.HUB_VERSION or review["platform"] != "v4":
-        raise ValueError(f"Expected the Hub {setup.HUB_VERSION} update for v4")
+    if review["version"] != setup.HUB_VERSION or review["platform"] not in ("v4", "v4-time64"):
+        raise ValueError(f"Expected the Hub {setup.HUB_VERSION} update for v4 or v4-time64")
     if sha256(data).hexdigest() != review["files"][UPDATE]["sha256"]:
         raise ValueError("The Hub update does not match its signed manifest")
     files = {}
@@ -123,33 +118,6 @@ def signed_update(source):
     for name in UTIL_COPIES:
         files[name] = files["bin/hub_util"]
     return files
-
-
-def compose(source, output):
-    """The Hub archive of a release published as an update only. Prints the digest to review."""
-    base = (source / BASE).read_bytes()
-    if sha256(base).hexdigest() != BASE_SHA:
-        raise ValueError("The base Hub archive does not match the reviewed one")
-    files = signed_update(source)
-    with zipfile.ZipFile(io.BytesIO(base)) as archive:
-        for name in archive.namelist():
-            if name.startswith(KEPT) and not name.endswith("/"):
-                if name in files:
-                    raise ValueError(f"The update replaces {name}. Review it first")
-                files[name] = archive.read(name)
-    if files["VERSION"].decode("ascii").strip() != setup.HUB_VERSION:
-        raise ValueError("Incorrect Hub version")
-    data = io.BytesIO()
-    with zipfile.ZipFile(data, "w") as result:
-        for name in sorted(files):
-            result.writestr(zipfile.ZipInfo(name), files[name], zipfile.ZIP_DEFLATED)
-    output.mkdir(exist_ok=True, parents=True)
-    name = f"harmony-hub-v{setup.HUB_VERSION}.zip"
-    (output / name).write_bytes(data.getvalue())
-    (output / "hub-files.json").write_text(
-        json.dumps({name: sha256(value).hexdigest() for name, value in sorted(files.items())}, indent=2)
-        + "\n", encoding="utf8", newline="\n")
-    print(sha256(data.getvalue()).hexdigest(), name)
 
 
 def prepare(source, output):
@@ -196,7 +164,7 @@ def verify(data, destination=None, remote_destination=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["compose", "prepare", "package"])
+    parser.add_argument("command", choices=["prepare", "package"])
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     profile = parser.add_mutually_exclusive_group()
@@ -209,8 +177,6 @@ if __name__ == "__main__":
         parser.error("A Setup profile applies to packaging only")
     if args.command == "prepare":
         prepare(args.source, args.output)
-    elif args.command == "compose":
-        compose(args.source, args.output)
     else:
         runtime = (args.source / RUNTIME).read_bytes()
         setup.package(args.output.resolve(), runtime, upgrade_input=verify, owner_setup=args.owner_setup,

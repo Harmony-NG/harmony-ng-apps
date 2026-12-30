@@ -226,14 +226,9 @@ impl Setup {
                     } else {
                         None
                     };
-                    let stable_version = if backend == Backend::Usb {
-                        hng_core::release::stable::Stable::latest()
-                            .ok()
-                            .filter(|r| r.hub_ready())
-                            .map(|r| r.version().to_owned())
-                    } else {
-                        None
-                    };
+                    // Online release checks stay disabled until hng-core switches to official
+                    // Harmony-NG channels and keys.
+                    let stable_version: Option<String> = None;
                     let remote = if backend == Backend::Usb && !cfg!(feature = "existing-hub") {
                         use hng_core::remote::usb_net::{detect_usb_state, UsbLinkState};
                         match detect_usb_state() {

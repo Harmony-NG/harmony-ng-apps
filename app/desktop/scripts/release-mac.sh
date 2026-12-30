@@ -7,7 +7,7 @@
 #     --full                       Factory Hub and touchscreen installation too (default: owner key only)
 #     --output <dir>               Destination directory for ZIP + .sha256 (default: app/desktop/dist)
 #     --runtime <dir>              Directory holding setup-runtime-v<HUB_VERSION>.zip
-#                                  (default: download from setup-runtime-v<HUB_VERSION> release via gh)
+#                                  (default: download official Hub and Remote ZIPs from Harmony-NG/harmony-ng and run upgrade_runtime.py prepare)
 #     --notarize <profile>         Submit each ZIP to xcrun notarytool with this keychain profile
 #
 # Environment variables:

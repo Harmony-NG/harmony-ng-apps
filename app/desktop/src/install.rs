@@ -772,9 +772,11 @@ pub(crate) fn verify_update_bundle() -> Result<(), Stop> {
 fn pro_payload(target: &Target, base: &Path) -> Result<Option<tempfile::TempDir>, Stop> {
     #[cfg(desktop_owner)]
     if target.is_lan() && target.lan_model == Some("Pro 2400") {
-        verify_bundle(base).map_err(files_stop)?;
-        return hng_core::release::stable::pro_install(base).map(Some).map_err(|e|
-            Stop::new("Could not verify the Pro 2400 firmware", format!("{e}. Check this computer's internet connection and the extracted Setup folder, then retry.")));
+        let _ = base;
+        return Err(Stop::new(
+            "Pro 2400 over Ethernet is not available in this build yet",
+            "Use the official Harmony-NG installer from github.com/Harmony-NG/harmony-ng/releases until official Pro 2400 support is wired into hng-core.",
+        ));
     }
     let _ = (target, base);
     Ok(None)

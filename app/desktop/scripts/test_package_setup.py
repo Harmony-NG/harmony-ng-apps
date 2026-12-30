@@ -85,6 +85,30 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertIn(setup.HUB_VERSION, runtime.RUNTIME)
         self.assertIn(f"harmony-remote-v{setup.REMOTE_VERSION}.zip", runtime.REMOTE_URL)
 
+    def test_official_release_pins_and_desktop_record_match(self):
+        self.assertTrue(setup.HUB_URL.startswith("https://github.com/Harmony-NG/harmony-ng/releases/download/v"))
+        self.assertTrue(runtime.REMOTE_URL.startswith("https://github.com/Harmony-NG/harmony-ng/releases/download/v"))
+        hub, remote = runtime.pins(), runtime.remote_pins()
+        self.assertIn("bin/hub_rf", hub)
+        self.assertEqual(hub["bin/platform"], hashlib.sha256(b"v4-time64\n").hexdigest())
+        record = json.loads((setup.DESKTOP.parent / "gpui-android/firmware/desktop.json").read_text("utf8"))
+        self.assertEqual(record["hub_version"], setup.HUB_VERSION)
+        self.assertEqual(record["version"], setup.REMOTE_VERSION)
+        self.assertEqual(record["remote_sha256"], runtime.REMOTE_SHA)
+        self.assertEqual(record["hub_files"], len(hub))
+        self.assertEqual(record["touchscreen_files"], len(remote))
+        # Official Hub archives include LICENSE, README.md, and docs/ alongside payload dirs.
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as z:
+            z.writestr("VERSION", f"{setup.HUB_VERSION}\n")
+            z.writestr("LICENSE", "MIT\n")
+            z.writestr("README.md", "# Harmony-NG\n")
+            z.writestr("docs/FIRST_INSTALL_HUB.md", "# Guide\n")
+        digest = hashlib.sha256(data.getvalue()).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, "HUB_SHA", digest):
+            setup.unpack_hub(data.getvalue(), Path(tmp))
+            self.assertTrue((Path(tmp) / "docs/FIRST_INSTALL_HUB.md").is_file())
+
     def test_full_mac_download_names_both_versions_and_stays_unnotarized(self):
         guide = setup.full_guide()
         self.assertIn(f"Hub software          {setup.HUB_VERSION}", guide)
@@ -122,7 +146,7 @@ class PairedReleaseTests(unittest.TestCase):
                 entry = tarfile.TarInfo(name)
                 entry.size = 4
                 archive.addfile(entry, io.BytesIO(b"test"))
-        manifest = json.dumps({"version": version, "platform": "v4", "files": {
+        manifest = json.dumps({"version": version, "platform": "v4-time64", "files": {
             runtime.UPDATE: {"sha256": hashlib.sha256(data.getvalue()).hexdigest()}}}).encode()
         (folder / runtime.UPDATE).write_bytes(data.getvalue())
         (folder / "manifest.json").write_bytes(manifest)

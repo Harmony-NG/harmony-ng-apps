@@ -29,7 +29,8 @@ function Test-HngInventory([IO.Compression.ZipArchive]$Archive, [string]$File, [
         $verified[$name] = $pins[$name]
     }
     if ($Additional -and !$Archive.GetEntry($Additional)) { throw "Missing $Additional" }
-    if ($Archive.Entries.Count -ne ($verified.Count + [int][bool]$Additional)) {
+    $counted = @($Archive.Entries | Where-Object { !$_.FullName.EndsWith('/') -and !$_.FullName.EndsWith('.py') }).Count
+    if ($counted -ne ($verified.Count + [int][bool]$Additional)) {
         throw 'Unexpected or duplicate runtime files'
     }
     return $verified
@@ -122,7 +123,7 @@ try {
         $pins = '../desktop/assets'
         $version = (Get-Content "$pins/hub-version.txt" -Raw).Trim()
         $remoteVersion = (Get-Content "$pins/remote-version.txt" -Raw).Trim()
-        if ($version -ne '4.0.1') { throw 'Review the new desktop runtime and its digests first.' }
+        if ($version -ne '4.1.3') { throw 'Review the new desktop runtime and its digests first.' }
         $review = Get-Content 'firmware/desktop.json' -Raw | ConvertFrom-Json
     } else {
         $pins = 'firmware/v4.0.3'

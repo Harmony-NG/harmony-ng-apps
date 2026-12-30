@@ -969,32 +969,9 @@ impl Setup {
                     }
                     #[cfg(not(target_os = "android"))]
                     {
-                        let selected = if action == "check" {
-                            use hng_core::release::stable::{Failure, Stable};
-                            match Stable::latest().and_then(|s| {
-                                if s.digest("bin/arm/remote_ui").is_none() {
-                                    return Ok(None);
-                                }
-                                let ui = s.touchscreen()?;
-                                if hng_core::hub::plugins::compare_versions(
-                                    ui.version(),
-                                    install::remote_version(),
-                                )
-                                .is_lt()
-                                {
-                                    return Ok(None);
-                                }
-                                Ok(Some(Arc::new(ui)))
-                            }) {
-                                Ok(image) => image,
-                                Err(Failure::Offline) => None,
-                                Err(Failure::Invalid) => {
-                                    return (Err("signature".to_owned()), None)
-                                }
-                            }
-                        } else {
-                            selected
-                        };
+                        // Online touchscreen lookup stays disabled until hng-core uses official
+                        // Harmony-NG channels and keys; use the verified bundled files only.
+                        let selected = if action == "check" { None } else { selected };
                         let result = hng_core::hub::backup::harmony_folder()
                             .ok_or("bundle".to_owned())
                             .and_then(|folder| {

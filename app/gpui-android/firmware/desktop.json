@@ -1,9 +1,9 @@
 {
   "stage": "desktop runtime",
-  "version": "4.0.1",
-  "hub_version": "4.0.1",
-  "runtime_sha256": "6bf65a5ce9cf66048108f6da5e51dea43396579672d484edee9f718ab8eca7a9",
-  "remote_sha256": "283824d459c2383c88eac331c36b603154d8d1a23ac45f5a89977ccf157df231",
-  "hub_files": 216,
-  "touchscreen_files": 507
+  "version": "4.1.3",
+  "hub_version": "4.1.3",
+  "runtime_sha256": "07df241b61a399fbbe8f68a969f28683cb08f7f37af19e892bee01b450b9fbc1",
+  "remote_sha256": "3859be9e121096881bd1ceedc966677143cb6f22a281125679cc1c374864f8a9",
+  "hub_files": 205,
+  "touchscreen_files": 230
 }
