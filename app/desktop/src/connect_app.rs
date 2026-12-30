@@ -2,8 +2,8 @@
 //! (Home Assistant, a script). The key is shown once, with Copy, and kept nowhere: not in the
 //! app's settings, not in the Harmony-NG folder (it may be synced). Leaving the step forgets it.
 
-use hng_core::hub::plugins::api::{self, NewToken};
-use hng_core::hub::plugins::{self};
+use hng_desktop::hub_plugins::api::{self, NewToken};
+use hng_desktop::hub_plugins as plugins;
 
 use super::*;
 use crate::flows::{FINISHED, WORK};

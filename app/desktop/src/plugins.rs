@@ -12,13 +12,13 @@ use std::sync::Mutex as StdMutex;
 
 #[cfg(desktop_owner)]
 use hng_core::hub::account::Target as AccountTarget;
-use hng_core::hub::plugins::devices::{self, Suggestion, Thing};
-use hng_core::hub::plugins::matter::{self, Status};
-use hng_core::hub::plugins::pair;
-use hng_core::hub::plugins::text::{Doing, HomeApp, Message};
-use hng_core::hub::plugins::{
-    self, shown_size, Auth, Entry, Kind, Offer, OnHub, Pairing, PluginError, Problem, Session,
-    State,
+use hng_desktop::hub_plugins::devices::{self, Suggestion, Thing};
+use hng_desktop::hub_plugins::matter::{self, Status};
+use hng_desktop::hub_plugins::pair;
+use hng_desktop::hub_plugins::text::{Doing, HomeApp, Message};
+use hng_desktop::hub_plugins::{
+    self as plugins, shown_size, Auth, Entry, Kind, Offer, OnHub, Pairing, PluginError, Problem,
+    Session, State,
 };
 use hng_core::hub_ssh as ssh;
 use hng_core::net::Host;
@@ -2131,17 +2131,14 @@ impl Setup {
                         p.matter_direct = true;
                         p.activity_names = Some(vec!["Watch TV".into(), "Play a game".into()]);
                         if state == "plugins-bridge-existing" {
-                            let offer = plugins::built_in()
-                                .into_iter()
-                                .find(|o| o.id == matter::MATTER_ID)
-                                .unwrap();
+                            let offer = sim::offer(matter::MATTER_ID).unwrap();
                             let (on_hub, entries) = sim::install(&offer).unwrap();
                             p.on_hub = Some(on_hub);
                             p.entries = entries;
                         }
                     }
                     "plugins-short" => {
-                        // the built-in plugins alone: the end of the library in view
+                        // without the official catalog: only installed / local plugins in view
                         sim::unlist_official();
                         let (on_hub, entries) = sim::lists();
                         p.on_hub = Some(on_hub);
@@ -2176,11 +2173,7 @@ impl Setup {
                             "plugins-device-ps5" => "ps5-remote",
                             _ => "sony-bravia",
                         };
-                        let offer = plugins::built_in()
-                            .into_iter()
-                            .find(|o| o.id == id)
-                            .or_else(|| sim::offer(id));
-                        if let Some(offer) = offer {
+                        if let Some(offer) = sim::offer(id) {
                             let _ = sim::install(&offer);
                         }
                         let (on_hub, entries) = sim::lists();
@@ -2189,7 +2182,7 @@ impl Setup {
                         self.device_demo(s, id, cx);
                     }
                     s if s == "plugins-installed" || s.starts_with("plugins-matter") => {
-                        let offer = plugins::built_in().remove(0);
+                        let offer = sim::offer(matter::MATTER_ID).unwrap();
                         if let Ok((on_hub, entries)) = sim::install(&offer) {
                             p.on_hub = Some(on_hub);
                             p.entries = entries;
@@ -3067,6 +3060,11 @@ pub(crate) mod sim {
     /// names, and a short made-up manifest each (pairing and settings, enough for the screens).
     const OFFICIAL: &[(&str, &str, &str)] = &[
         (
+            "harmony-matter",
+            "Matter bridge",
+            r#"{"device_definition":{"display_name":"Matter buttons","config_fields":[],"default_commands":[{"name":"Button1","keyCode":"PLUGIN:harmony-matter:Button1"}]}}"#,
+        ),
+        (
             "ps5-remote",
             "PS5 Remote Play",
             r#"{"pairing":{"type":"pin_display","title":"Pair PlayStation 5","button_label":"Pair with PS5","instructions":"Open Settings › System › Remote Play › Link Device on the PS5, then press Pair with PS5.","prompt":"Enter the 8-digit PIN shown on PS5 Link Device:","pin_length":8},"device_definition":{"display_name":"PlayStation 5","config_fields":[{"key":"host","label":"PS5 IP Address / Hostname","placeholder":"192.168.1.80"},{"key":"account_id","label":"PSN Account ID"},{"key":"regist_key","label":"Registration Key (auto-filled by pairing, or manual)"},{"key":"idle_timeout_s","label":"Idle Session Timeout (seconds)","type":"number","default":300}],"default_commands":[{"name":"PowerOn","keyCode":"PLUGIN:ps5-remote:PowerOn"}]}}"#,
@@ -3216,50 +3214,64 @@ pub(crate) mod sim {
     }
 
     fn market() -> Vec<Offer> {
+        let ipv6 = std::env::var("HNG_DEMO").as_deref() != Ok("plugins-no-ipv6");
         let mut offers: Vec<Offer> = if official_listed() {
             OFFICIAL
                 .iter()
-                .map(|(id, name, _)| Offer {
-                    id: (*id).to_owned(),
-                    kind: plugins::Kind::Device,
-                    name: (*name).to_owned(),
-                    version: "1.0.0".to_owned(),
-                    description: String::new(),
-                    download_url: format!("https://example.invalid/{id}.tar.gz"),
-                    sha256: "0".repeat(64),
-                    compatible: true,
-                    incompatible_reason: None,
-                    unpacked_bytes: None,
-                    pairing: None,
-                    homepage: Some(format!(
-                        "https://github.com/iranl/harmony-ng-plugins/tree/main/{id}"
-                    )),
-                    author: Some("Harmony-NG Community".to_owned()),
-                    source: plugins::Source::Hub,
+                .map(|(id, name, _)| {
+                    let is_matter = *id == matter::MATTER_ID;
+                    let version = match *id {
+                        "harmony-matter" => "0.4.0",
+                        "apple-tv" => "1.1.4",
+                        _ => "1.0.0",
+                    };
+                    let compatible = !is_matter || ipv6;
+                    Offer {
+                        id: (*id).to_owned(),
+                        kind: plugins::Kind::Device,
+                        name: (*name).to_owned(),
+                        version: version.to_owned(),
+                        description: String::new(),
+                        download_url: format!(
+                            "https://github.com/Harmony-NG/harmony-ng-plugins/releases/download/{id}-v{version}/{id}-plugin-v4-time64.tar.gz"
+                        ),
+                        sha256: "0".repeat(64),
+                        compatible,
+                        incompatible_reason: (!compatible)
+                            .then(|| "This plugin needs IPv6".to_owned()),
+                        unpacked_bytes: match *id {
+                            "harmony-matter" => Some(2_168_993),
+                            "apple-tv" => Some(74_549),
+                            _ => None,
+                        },
+                        pairing: is_matter.then_some(plugins::Pairing::Matter),
+                        homepage: Some(format!(
+                            "https://github.com/Harmony-NG/harmony-ng-plugins/tree/main/{id}"
+                        )),
+                        author: Some("Harmony-NG Community".to_owned()),
+                        source: plugins::Source::Official,
+                    }
                 })
                 .collect()
         } else {
             Vec::new()
         };
-        offers.insert(
-            0,
-            Offer {
-                id: "hello-plugin".to_owned(),
-                kind: plugins::Kind::Device,
-                name: "Hello plugin".to_owned(),
-                version: "1.1.0".to_owned(),
-                description: "An example that answers a test command.".to_owned(),
-                download_url: "https://example.invalid/hello-plugin.tar.gz".to_owned(),
-                sha256: "0".repeat(64),
-                compatible: true,
-                incompatible_reason: None,
-                unpacked_bytes: Some(40_000),
-                pairing: None,
-                homepage: None,
-                author: None,
-                source: plugins::Source::Hub,
-            },
-        );
+        offers.push(Offer {
+            id: "hello-plugin".to_owned(),
+            kind: plugins::Kind::Device,
+            name: "Hello plugin".to_owned(),
+            version: "1.1.0".to_owned(),
+            description: "An example that answers a test command.".to_owned(),
+            download_url: "https://example.invalid/hello-plugin.tar.gz".to_owned(),
+            sha256: "0".repeat(64),
+            compatible: true,
+            incompatible_reason: None,
+            unpacked_bytes: Some(40_000),
+            pairing: None,
+            homepage: None,
+            author: None,
+            source: plugins::Source::Hub,
+        });
         offers
     }
 
@@ -3267,7 +3279,7 @@ pub(crate) mod sim {
         let h = hub();
         let on_hub = OnHub {
             resources: Default::default(),
-            platform: Some("v4".to_owned()),
+            platform: Some("v4-time64".to_owned()),
             bundled: vec![],
             ipv6_available: std::env::var("HNG_DEMO").as_deref() != Ok("plugins-no-ipv6"),
             plugins: h.installed.clone(),
@@ -3323,6 +3335,7 @@ pub(crate) mod sim {
             if let Some(m) = &mut manifest {
                 m.homepage = offer.homepage.clone();
                 m.author = offer.author.clone();
+                m.official_source = (offer.source == plugins::Source::Official).then_some(true);
             }
             h.installed.push(plugins::Installed {
                 id: offer.id.clone(),
@@ -3491,31 +3504,63 @@ mod tests {
         assert!(!m.show_codes());
     }
 
+    fn official_offer(id: &str, version: &str) -> Offer {
+        Offer {
+            id: id.to_owned(),
+            kind: Kind::Device,
+            name: id.to_owned(),
+            version: version.to_owned(),
+            description: String::new(),
+            download_url: format!(
+                "https://github.com/Harmony-NG/harmony-ng-plugins/releases/download/{id}-v{version}/{id}-plugin-v4-time64.tar.gz"
+            ),
+            sha256: "a".repeat(64),
+            compatible: true,
+            incompatible_reason: None,
+            unpacked_bytes: Some(if id == matter::MATTER_ID { 2_168_993 } else { 74_549 }),
+            pairing: (id == matter::MATTER_ID).then_some(plugins::Pairing::Matter),
+            homepage: Some(format!(
+                "https://github.com/Harmony-NG/harmony-ng-plugins/tree/main/{id}"
+            )),
+            author: Some("Harmony-NG Community".to_owned()),
+            source: plugins::Source::Official,
+        }
+    }
+
     #[test]
-    fn time64_matter_install_uses_the_matching_package_at_click_time() {
+    fn official_matter_install_uses_the_verified_offer_at_click_time() {
         let hub: OnHub = serde_json::from_value(serde_json::json!({
             "platform":"v4-time64", "ipv6_available":true, "plugins":[]
         }))
         .unwrap();
-        let entry = plugins::release_library(Vec::new(), &hub)
+        let official = official_offer(matter::MATTER_ID, "0.4.0");
+        let entry = plugins::release_library(vec![official.clone()], &hub)
             .into_iter()
             .find(|e| e.id() == matter::MATTER_ID)
             .unwrap();
         let offer = entry.offer.as_ref().unwrap();
         assert!(entry.can_install() && install_allowed(&hub, offer, None));
-        assert!(!install_allowed(&hub, &plugins::built_in()[0], None));
+        let mut unverified = official;
+        unverified.source = plugins::Source::Hub;
+        assert!(!install_allowed(&hub, &unverified, None));
     }
 
     #[test]
     fn installed_matter_status_is_independent_of_the_catalog_download() {
         let hub: OnHub = serde_json::from_value(serde_json::json!({
             "platform":"unknown", "ipv6_available":true, "plugins":[{
-                "id":"harmony-matter","name":"Matter","version":"0.3.1",
-                "compatible":true,"enabled":true,"running":true
+                "id":"harmony-matter","name":"Matter","version":"0.4.0",
+                "compatible":true,"enabled":true,"running":true,
+                "manifest":{"official_source":true}
             }]
         })).unwrap();
-        let mut entry = plugins::release_library(Vec::new(), &hub).into_iter()
-            .find(|e| e.id() == matter::MATTER_ID).unwrap();
+        let mut incompat = official_offer(matter::MATTER_ID, "0.4.0");
+        incompat.compatible = false;
+        incompat.incompatible_reason = Some("No verified download is available for this Hub platform".into());
+        let mut entry = plugins::release_library(vec![incompat], &hub)
+            .into_iter()
+            .find(|e| e.id() == matter::MATTER_ID)
+            .unwrap();
         assert!(!entry.can_install());
         assert!(text::incompatible(&entry).is_some());
         let (warning, detail) = bridge_notice(&entry);
@@ -3529,13 +3574,10 @@ mod tests {
 
     #[test]
     fn setup_rechecks_storage_and_keeps_ram_advisory() {
-        let offer = plugins::built_in()
-            .into_iter()
-            .find(|o| o.id == "apple-tv")
-            .unwrap();
+        let offer = official_offer("apple-tv", "1.1.4");
         let need = offer.unpacked_bytes.unwrap() + plugins::RESERVE;
         let mut hub = OnHub::inventory(&serde_json::json!({
-            "platform":"v4","plugins":[],"mem_total_kb":30000,"mem_available_kb":0,
+            "platform":"v4-time64","plugins":[],"mem_total_kb":30000,"mem_available_kb":0,
             "storage":{"total_bytes":8_000_000,"free_bytes":need}
         }))
         .unwrap();
@@ -3544,22 +3586,19 @@ mod tests {
         assert!(check_install(&hub, &offer, None).is_err());
         hub.storage = None;
         assert!(check_install(&hub, &offer, None).is_ok());
-        let mut changed = offer;
-        changed.sha256 = "0".repeat(64);
-        assert!(check_install(&hub, &changed, None).is_err());
+        let mut unverified = offer;
+        unverified.source = plugins::Source::Hub;
+        assert!(check_install(&hub, &unverified, None).is_err());
     }
 
     #[test]
     fn setup_rechecks_update_capacity_without_loosening_apple_tv_identity() {
-        let offer = plugins::built_in()
-            .into_iter()
-            .find(|o| o.id == "apple-tv")
-            .unwrap();
+        let offer = official_offer("apple-tv", "1.1.4");
         let mut raw = serde_json::json!({
-            "platform":"v4", "plugins":[{"id":"apple-tv","name":"Apple TV","version":"1.0.1",
+            "platform":"v4-time64", "plugins":[{"id":"apple-tv","name":"Apple TV","version":"1.0.1",
                 "size_bytes":64000,"enabled":true,"running":true,
-                "manifest":{"fork_source":true,"homepage":offer.homepage}}],
-            "storage":{"total_bytes":8_000_000,"free_bytes":plugins::RESERVE+4096,
+                "manifest":{"official_source":true,"homepage":offer.homepage}}],
+            "storage":{"total_bytes":8_000_000,"free_bytes":plugins::RESERVE+12000,
                        "reserve_bytes":plugins::RESERVE,"reuse_unchanged":true}
         });
         let mut hub = OnHub::inventory(&raw).unwrap();
@@ -3567,79 +3606,46 @@ mod tests {
         assert!(check_install(&hub, &offer, None).is_err());
         hub.storage.as_mut().unwrap().free_bytes = plugins::RESERVE;
         assert!(check_install(&hub, &offer, hub.plugins.first()).is_err());
+        raw["plugins"][0]["manifest"]["official_source"] = false.into();
         raw["plugins"][0]["manifest"]["fork_source"] = false.into();
         let private = OnHub::inventory(&raw).unwrap();
         assert!(check_install(&private, &offer, private.plugins.first()).is_err());
     }
 
     #[test]
-    fn release_rows_and_clicks_ignore_previews_and_keep_community_plugins() {
+    fn release_rows_and_clicks_reject_unverified_matter_and_apple_tv_and_keep_community_plugins() {
         let hub: OnHub = serde_json::from_value(serde_json::json!({
-            "platform":"v4","ipv6_available":true,"plugins":[]
+            "platform":"v4-time64","ipv6_available":true,"plugins":[]
         }))
         .unwrap();
         let market = serde_json::json!({"marketplace":[
-            {"id":"apple-tv", "name":"Apple TV", "platform":"v4","compatible":true,
-             "repository":plugins::api::PREVIEW_CATALOG,"version":"1.1.3","unpacked_bytes":58626,
-             "homepage":"https://github.com/avias8/harmony-ng-plugins/tree/main/apple-tv",
-             "download_url":"https://github.com/avias8/harmony-ng-plugins/releases/download/apple-tv-v1.1.3/apple-tv-plugin.tar.gz","sha256":"a".repeat(64)},
-            {"id":"harmony-matter","name":"Matter","platform":"v4","compatible":true,
-             "repository":plugins::api::PREVIEW_CATALOG,"version":"0.3.2","unpacked_bytes":1200000,
-             "homepage":"https://github.com/avias8/harmony-matter",
-             "download_url":"https://github.com/avias8/harmony-matter/releases/download/v0.3.2/harmony-matter.tar.gz","sha256":"b".repeat(64)},
+            {"id":"apple-tv", "name":"Apple TV", "platform":"v4-time64","compatible":true,"verified":false,
+             "repository":"https://example.invalid/repository.json","version":"9.9.9","unpacked_bytes":58626,
+             "homepage":"https://example.invalid/apple-tv",
+             "download_url":"https://example.invalid/apple-tv-plugin.tar.gz","sha256":"a".repeat(64)},
+            {"id":"harmony-matter","name":"Matter","platform":"v4-time64","compatible":true,"verified":false,
+             "repository":"https://example.invalid/repository.json","version":"9.9.9","unpacked_bytes":1200000,
+             "homepage":"https://example.invalid/harmony-matter",
+             "download_url":"https://example.invalid/harmony-matter.tar.gz","sha256":"b".repeat(64)},
             {"id":"roku-ecp","name":"Roku","version":"1.0.0","compatible":true,
              "download_url":"https://example.invalid/roku.tar.gz","sha256":"c".repeat(64)}
         ]});
         let offers = plugins::api::read_marketplace(200, market.to_string().as_bytes()).unwrap();
         assert_eq!(offers.len(), 3);
         let rows = plugins::release_library(offers.clone(), &hub);
-        let preview = plugins::library(plugins::built_in(), offers.clone(), &hub);
-        for (id, pin, newer) in [
-            ("apple-tv", "1.1.2", "1.1.3"),
-            (matter::MATTER_ID, "0.3.1", "0.3.2"),
-        ] {
-            let row = rows.iter().find(|e| e.id() == id).unwrap();
-            let pinned = row.offer.as_ref().unwrap();
-            assert_eq!(pinned.version, pin);
-            assert!(install_allowed(&hub, pinned, None));
-            // The same fixture really would have been promoted by the old path.
-            let promoted = preview
-                .iter()
-                .find(|e| e.id() == id)
-                .unwrap()
-                .offer
-                .as_ref()
-                .unwrap();
-            assert_eq!(promoted.version, newer);
-            assert!(!install_allowed(&hub, promoted, None));
-            let mut tampered = pinned.clone();
-            tampered.sha256 = "0".repeat(64);
-            assert!(!install_allowed(&hub, &tampered, None));
-            let mut newer_hub = hub.clone();
-            newer_hub.plugins.push(
-                serde_json::from_value(serde_json::json!({
-                    "id":id,"name":id,"version":newer,"manifest":{"homepage":promoted.homepage}
-                }))
-                .unwrap(),
-            );
-            assert!(!install_allowed(
-                &newer_hub,
-                pinned,
-                newer_hub.plugins.first()
-            ));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id(), "roku-ecp");
+        assert!(install_allowed(&hub, rows[0].offer.as_ref().unwrap(), None));
+        for unverified in &offers[..2] {
+            assert!(!install_allowed(&hub, unverified, None));
         }
-        let roku = rows.iter().find(|e| e.id() == "roku-ecp").unwrap();
-        assert!(install_allowed(&hub, roku.offer.as_ref().unwrap(), None));
     }
 
     #[test]
     fn stale_or_private_apple_tv_cannot_pass_the_pre_write_check() {
-        let offer = plugins::built_in()
-            .into_iter()
-            .find(|o| o.id == "apple-tv")
-            .unwrap();
-        let mut hub:OnHub=serde_json::from_value(serde_json::json!({
-            "platform":"v4","plugins":[{"id":"apple-tv","name":"Apple TV","version":"1.0.1",
+        let offer = official_offer("apple-tv", "1.1.4");
+        let mut hub: OnHub = serde_json::from_value(serde_json::json!({
+            "platform":"v4-time64","plugins":[{"id":"apple-tv","name":"Apple TV","version":"1.0.1",
             "enabled":true,"running":true,"manifest":{"homepage":offer.homepage,"author":offer.author}}]
         })).unwrap();
         let selected = hub.plugins[0].clone();
@@ -3674,7 +3680,7 @@ mod tests {
     fn the_simulated_hub_installs_and_removes() {
         let _guard = sim::TEST_FLOW.lock().unwrap_or_else(|e| e.into_inner());
         sim::reset(true);
-        let offer = plugins::built_in().remove(0);
+        let offer = sim::offer(matter::MATTER_ID).unwrap();
         let (before, _) = sim::lists();
         let (_, entries) = sim::install(&offer).unwrap();
         assert_eq!(entries[0].state(), State::Current);
@@ -3713,23 +3719,22 @@ mod tests {
         sim::bridge_setup(sim::Bridge::NoSsh);
         assert!(sim::bridge(matter::PAIRING_COMMAND).is_none());
         // the official plugins: each simulated manifest parses into a device
-        for offer in plugins::built_in().into_iter().skip(1).chain(
-            [
-                "ps5-remote",
-                "ps5-wake",
-                "ps5-ava",
-                "switch2-wake",
-                "apple-tv",
-                "roku-ecp",
-                "android-tv",
-                "lg-webos",
-                "samsung-tv",
-                "sony-bravia",
-                "wol",
-            ]
-            .into_iter()
-            .filter_map(sim::offer),
-        ) {
+        for offer in [
+            "ps5-remote",
+            "ps5-wake",
+            "ps5-ava",
+            "switch2-wake",
+            "apple-tv",
+            "roku-ecp",
+            "android-tv",
+            "lg-webos",
+            "samsung-tv",
+            "sony-bravia",
+            "wol",
+        ]
+        .into_iter()
+        .filter_map(sim::offer)
+        {
             let (on_hub, _) = sim::install(&offer).unwrap();
             let installed = on_hub.plugins.iter().find(|i| i.id == offer.id).unwrap();
             assert!(installed.device_definition.is_some(), "{}", offer.id);
@@ -3739,13 +3744,10 @@ mod tests {
 
     #[test]
     fn apple_tv_install_requires_a_running_device_with_a_four_digit_prompt() {
-        let offer = plugins::built_in()
-            .into_iter()
-            .find(|o| o.id == "apple-tv")
-            .unwrap();
+        let offer = official_offer("apple-tv", "1.1.4");
         let (def, mut manifest) = sim::manifest("apple-tv");
         manifest.as_mut().unwrap().homepage = offer.homepage.clone();
-        let mut hub: OnHub = serde_json::from_value(serde_json::json!({"platform":"v4","plugins":[{
+        let mut hub: OnHub = serde_json::from_value(serde_json::json!({"platform":"v4-time64","plugins":[{
             "id":"apple-tv","name":"Apple TV","version":offer.version,"enabled":true,"running":true
         }]}))
         .unwrap();
@@ -3862,13 +3864,14 @@ mod tests {
         assert_eq!(optional_target(true, true), DEVICE_STEP);
         assert_eq!(optional_target(false, false), DEVICE_STEP);
         assert_eq!(optional_target(false, true), DONE);
-        let entries: Vec<Entry> = plugins::built_in()
-            .into_iter()
-            .map(|offer| Entry {
-                offer: Some(offer),
-                installed: None,
-            })
-            .collect();
+        let hub: OnHub = serde_json::from_str(r#"{"plugins":[]}"#).unwrap();
+        let entries = plugins::release_library(
+            vec![
+                official_offer("apple-tv", "1.1.4"),
+                official_offer(matter::MATTER_ID, "0.4.0"),
+            ],
+            &hub,
+        );
         assert!(entries.iter().any(|e| e.id() == matter::MATTER_ID));
         assert!(!device_choices().any(|t| t == Thing::SmartHome));
         assert!(plugin_entries(&entries, Kind::Device).any(|(_, e)| e.id() == "apple-tv"));
@@ -3893,7 +3896,15 @@ mod tests {
         input.id = "handset".into();
         let mut update = input.clone();
         update.id = "ps3-bd-remote".into();
-        let entries = plugins::library(plugins::built_in(), vec![input, update], &hub);
+        let entries = plugins::release_library(
+            vec![
+                official_offer(matter::MATTER_ID, "0.4.0"),
+                official_offer("apple-tv", "1.1.4"),
+                input,
+                update,
+            ],
+            &hub,
+        );
         let rows = |kind| {
             plugin_entries(&entries, kind)
                 .map(|(i, entry)| (i, entry.id()))
@@ -3914,7 +3925,7 @@ mod tests {
     #[test]
     fn no_remote_download_is_advertised_without_a_catalog_offer() {
         let hub: OnHub = serde_json::from_str(r#"{"plugins":[]}"#).unwrap();
-        let entries = plugins::library(plugins::built_in(), vec![], &hub);
+        let entries = plugins::release_library(vec![], &hub);
         assert!(plugin_entries(&entries, Kind::Remote).next().is_none());
         assert!(text::remote_plugins(true)
             .detail

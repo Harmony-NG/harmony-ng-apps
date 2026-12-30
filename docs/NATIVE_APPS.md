@@ -17,11 +17,12 @@ These are not official releases yet, and there are no official downloads.
 
 The Rust apps use four shared packages, pinned by commit in every `Cargo.toml`:
 
-- `hng-plugins` comes from the official core repository, at `87a52a89`, in the iPhone app and the
-  input editor (which the macOS menu bar app uses).
+- `hng-plugins` comes from the official core repository, at `4a3b8837`, in all four Rust app
+  workspaces (desktop, Android, iPhone and the input editor).
 - `hng-core`, `hng-remotes` and `hng-hub-account` come from the fork, at `e2435111`. It is `a7e9769d`
-  with only the backup notes and checksums added to `hng-core`. The desktop and Android apps also
-  take the fork's `hng-plugins`, because `hng-core` is built with it.
+  with only the backup notes and checksums added to `hng-core`. The desktop and Android lockfiles
+  still carry the fork's `hng-plugins` transitively through `hng-core` until `hng-core` moves, but
+  all app plugin catalog code calls the official `hng-plugins` directly.
 
 No firmware step is implemented here.
 [support/core/source.json](../support/core/source.json) lists the few files copied from the core and

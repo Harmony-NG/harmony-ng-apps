@@ -392,7 +392,7 @@ the phone app: `docs/PLUGIN_LIBRARY.md`) works over the network, with the Hub's 
 | Step | Screen |
 |---|---|
 | 1. Hub | Done: as above; Continue reads the Hub's sign-in state (`GET /api/auth/me`) |
-| 2. Plugins | Done: a Hub with its sign-in off is offered to turn it on, with an admin account made here (the Hub installs plugins only with sign-in on, since a plugin runs as root); a Hub with it on asks for the account. Setup clears the password fields after use. A one-time session stays in memory. On Windows you can opt into remembering a separate, revocable grant in Credential Manager. Then the library: the plugins built into this app (`app/plugins/plugins.json`, with SHA-256 pins for Apple TV and the separately displayed Matter bridge), the Hub's own marketplace, and what the Hub has that neither lists, each with Install, Update or Remove. Free space for plugins is shown, and an install that would not fit (its unpacked size and the Hub's 256 KB reserve) is stopped before anything is sent. The Hub downloads the archive itself and checks it |
+| 2. Plugins | Done: a Hub with its sign-in off is offered to turn it on, with an admin account made here (the Hub installs plugins only with sign-in on, since a plugin runs as root); a Hub with it on asks for the account. Setup clears the password fields after use. A one-time session stays in memory. On Windows you can opt into remembering a separate, revocable grant in Credential Manager. Then the library: the Hub's official signed plugin catalog (including Apple TV and the separately displayed Matter bridge), any other configured Hub repositories, and installed plugins missing from the catalog, each with Install, Update or Remove. Free space for plugins is shown, and an install that would not fit (its unpacked size and the Hub's 256 KB reserve) is stopped before anything is sent. The Hub downloads the archive itself and checks it |
 | 3. Done | Check what was installed. Use the separate Matter screen for home apps. |
 
 The remotes screen (`src/remotes.rs` for the screen, `src/remote_art.rs` for the drawings,
@@ -553,7 +553,7 @@ can reach the bridge from their home apps.
 
 The Hub and remote use the avias8 update channels and release public key.
 This candidate requires a signed feed before wireless updates will be available.
-Setup pins Apple TV 1.1.2 and Matter 0.3.1 from avias8. Newer installed versions stay in place. Other devices can use community catalogs. Removing a plugin deletes its saved data and may require pairing again.
+Plugins (including Apple TV and Matter) come from the Hub's official signed `Harmony-NG/harmony-ng-plugins` catalog. Newer installed versions stay in place. Other devices can use community catalogs. Removing a plugin deletes its saved data and may require pairing again.
 
 ### Upgrade an existing Harmony-NG Hub
 

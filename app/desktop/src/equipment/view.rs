@@ -1334,8 +1334,8 @@ impl Panel {
         if let Action::Install(e) = action {
             if let Some(o) = &e.offer {
                 let source = match o.source {
+                    p::Source::Official => "Official catalog",
                     p::Source::Hub => "Community catalog",
-                    p::Source::BuiltIn | p::Source::Fork => "Pinned package",
                 };
                 let host = o
                     .download_url

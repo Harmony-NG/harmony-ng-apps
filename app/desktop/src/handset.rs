@@ -976,7 +976,7 @@ impl Setup {
                                     return Ok(None);
                                 }
                                 let ui = s.touchscreen()?;
-                                if hng_core::hub::plugins::compare_versions(
+                                if hng_desktop::hub_plugins::compare_versions(
                                     ui.version(),
                                     install::remote_version(),
                                 )

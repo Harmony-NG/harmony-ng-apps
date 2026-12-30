@@ -215,7 +215,7 @@ impl Client {
     }
     pub fn equipment(
         &self,
-        call: hng_core::hub::plugins::api::Call,
+        call: hng_desktop::hub_plugins::api::Call,
     ) -> std::result::Result<Value, String> {
         let path = match call.path {
             "/ir/new-device" => "new-device",
@@ -1284,8 +1284,8 @@ pub(crate) mod tests {
     #[test]
     fn pairing_without_the_plugin_says_what_to_install() {
         let (client, worker) = local_fixture(vec![("409 Conflict", "{}")]);
-        let reply = client.equipment(hng_core::hub::plugins::api::Call {
-            method: hng_core::hub::plugins::api::Method::Post,
+        let reply = client.equipment(hng_desktop::hub_plugins::api::Call {
+            method: hng_desktop::hub_plugins::api::Method::Post,
             path: "/api/bt-bd-remote",
             body: Some(r#"{"action":"pair"}"#.into()),
             timeout: Duration::from_secs(5),

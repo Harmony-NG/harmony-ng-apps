@@ -253,9 +253,25 @@ pub fn catalog(request: &Value) -> Result<Value, String> {
     )
 }
 
+#[cfg(test)]
+fn official_market() -> Value {
+    json!({"marketplace":[
+        {"id":p::matter::MATTER_ID,"name":"Matter bridge","version":"0.4.0","compatible":true,
+         "verified":true,"repository":p::api::OFFICIAL_CATALOG,"unpacked_bytes":2_168_993,
+         "homepage":"https://github.com/Harmony-NG/harmony-ng-plugins/tree/main/harmony-matter",
+         "download_url":"https://github.com/Harmony-NG/harmony-ng-plugins/releases/download/harmony-matter-v0.4.0/harmony-matter-plugin-v4-time64.tar.gz",
+         "sha256":"436d211fd83ba9356d7e6455c0b2297ab2ac24d3b4039495dfb6b4c4f2d987a4"},
+        {"id":"apple-tv","name":"Apple TV","version":"1.1.4","kind":"device","compatible":true,
+         "verified":true,"repository":p::api::OFFICIAL_CATALOG,"unpacked_bytes":74_549,
+         "homepage":"https://github.com/Harmony-NG/harmony-ng-plugins/tree/main/apple-tv",
+         "download_url":"https://github.com/Harmony-NG/harmony-ng-plugins/releases/download/apple-tv-v1.1.4/apple-tv-plugin-v4-time64.tar.gz",
+         "sha256":"e69db89d27fc6499e74eb55d914e705d41a2ef3cd30854068bf9c44e11eaed2d"}
+    ]})
+}
+
 #[test]
 fn separate_bundled_input_without_matter() {
-    let v = catalog(&json!({"hub":{"plugins":[],"bundled":["ps3-bd-remote"]}})).unwrap();
+    let v = catalog(&json!({"hub":{"plugins":[],"bundled":["ps3-bd-remote"]},"market":official_market()})).unwrap();
     let rows = v["rows"].as_array().unwrap();
     assert!(rows.iter().all(|r| r["id"] != "harmony-matter"));
     let input = rows.iter().find(|r| r["id"] == PS3_BD_REMOTE_ID).unwrap();
@@ -267,8 +283,9 @@ fn separate_bundled_input_without_matter() {
 #[test]
 fn native_shelf_withholds_install_on_storage_shortage() {
     let v = catalog(
-        &json!({"hub":{"plugins":[],"platform":"v4","ipv6_available":true,
+        &json!({"hub":{"plugins":[],"platform":"v4-time64","ipv6_available":true,
         "storage":{"total_bytes":1048576,"free_bytes":1}},
+        "market":official_market(),
         "system":{"mem_total_kb":32768,"mem_available_kb":1024}}),
     )
     .unwrap();
@@ -304,7 +321,7 @@ fn duplicate_installed_ids_cannot_offer_write_plans() {
 
 #[test]
 fn bridge_is_separate_and_only_a_verified_install_can_pair() {
-    let mut request = json!({"hub":{"platform":"v4","ipv6_available":true,"plugins":[]}});
+    let mut request = json!({"hub":{"platform":"v4-time64","ipv6_available":true,"plugins":[]},"market":official_market()});
     let v = catalog(&request).unwrap();
     assert_eq!(v["bridge"]["id"], p::matter::MATTER_ID);
     assert!(!v["rows"]
@@ -315,8 +332,8 @@ fn bridge_is_separate_and_only_a_verified_install_can_pair() {
     assert_eq!(v["bridge"]["setupReady"], false);
     assert_eq!(v["bridge"]["actions"][0]["route"], "plugins/install");
     request["hub"]["plugins"] = json!([{
-        "id":p::matter::MATTER_ID,"name":"Bridge","version":"0.3.1","enabled":true,
-        "manifest":{"fork_source":true}
+        "id":p::matter::MATTER_ID,"name":"Bridge","version":"0.4.0","enabled":true,
+        "manifest":{"official_source":true}
     }]);
     let installed = catalog(&request).unwrap();
     assert_eq!(installed["bridge"]["setupReady"], true);
@@ -329,7 +346,10 @@ fn bridge_is_separate_and_only_a_verified_install_can_pair() {
         let mut changed = request.clone();
         let plugin = &mut changed["hub"]["plugins"][0];
         match field {
-            "source" => plugin["manifest"]["fork_source"] = json!(false),
+            "source" => {
+                plugin["manifest"]["official_source"] = json!(false);
+                plugin["manifest"]["fork_source"] = json!(false);
+            }
             "update_pending" => plugin[field] = json!(true),
             _ => plugin[field] = json!(false),
         }
@@ -343,20 +363,16 @@ fn bridge_is_separate_and_only_a_verified_install_can_pair() {
 
 #[test]
 fn bridge_write_needs_both_receipt_and_inventory() {
-    let before = json!({"hub":{"platform":"v4","ipv6_available":true,"plugins":[]}});
+    let before = json!({"hub":{"platform":"v4-time64","ipv6_available":true,"plugins":[]},"market":official_market()});
     let row = &catalog(&before).unwrap()["bridge"];
-    let offer = p::built_in()
-        .into_iter()
-        .find(|o| o.id == p::matter::MATTER_ID)
-        .unwrap();
-    let mut request = json!({"hub":before["hub"],"check":{
+    let mut request = json!({"hub":before["hub"],"market":before["market"],"check":{
         "phase":"readback","id":p::matter::MATTER_ID,"before":before,
         "plan":row["actions"][0],"receipt":{"ok":true}
     }});
     assert!(catalog(&request).is_err());
     request["hub"]["plugins"] = json!([{
-        "id":p::matter::MATTER_ID,"name":"Bridge","version":offer.version,"enabled":true,
-        "running":true,"manifest":{"fork_source":true}
+        "id":p::matter::MATTER_ID,"name":"Bridge","version":"0.4.0","enabled":true,
+        "running":true,"manifest":{"official_source":true}
     }]);
     assert!(catalog(&request).is_ok());
     for receipt in [

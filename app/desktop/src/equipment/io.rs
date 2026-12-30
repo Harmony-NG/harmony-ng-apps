@@ -1,12 +1,10 @@
 use super::simulate::Room;
-use hng_core::hub::{
-    plugins::{
-        self as p,
-        api::{self, Call, Method},
-        Entry, OnHub,
-    },
-    remotes::{self as r, Kind, Remote, Remotes},
+use crate::hub_plugins::{
+    self as p,
+    api::{self, Call, Method},
+    Entry, OnHub,
 };
+use hng_core::hub::remotes::{self as r, Kind, Remote, Remotes};
 use serde_json::{json, Value};
 use std::{
     sync::{Arc, Mutex},
@@ -608,10 +606,10 @@ fn sample(key: &str) -> Option<Value> {
     let mut apple: Value =
         serde_json::from_str(include_str!("../../assets/apple-tv-preview.json")).ok()?;
     apple["kind"] = json!("device");
-    apple["fork_source"] = json!(true);
+    apple["official_source"] = json!(true);
     Some(match key {
         "apple-tv" => {
-            json!({"id":key,"version":"1.1.2","name":"Apple TV","enabled":true,"running":true,"manifest":apple,"device_definition":apple["device_definition"]})
+            json!({"id":key,"version":"1.1.4","name":"Apple TV","enabled":true,"running":true,"manifest":apple,"device_definition":apple["device_definition"]})
         }
         p::PS3_BD_REMOTE_ID => {
             let m = r::input::sample_ps3();

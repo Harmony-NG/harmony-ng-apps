@@ -3,9 +3,9 @@
 //! listening), then the Hub device. Opened after installing a plugin that defines a device, and
 //! from its row in the library.
 
-use hng_core::hub::plugins::pair::{self, Answer, ConfigField, DeviceDefinition, Next, PairSpec};
-use hng_core::hub::plugins::text::Message;
-use hng_core::hub::plugins::{self, PluginError, Session};
+use hng_desktop::hub_plugins::pair::{self, Answer, ConfigField, DeviceDefinition, Next, PairSpec};
+use hng_desktop::hub_plugins::text::Message;
+use hng_desktop::hub_plugins::{self as plugins, PluginError, Session};
 use serde_json::{Map, Value};
 
 use super::*;
@@ -200,7 +200,7 @@ fn pair_call(
     backend: Backend,
     session: &Session,
     id: &str,
-    call: hng_core::hub::plugins::api::Call,
+    call: hng_desktop::hub_plugins::api::Call,
     expected: Option<&plugins::Installed>,
 ) -> Result<Answer, Stop> {
     if backend == Backend::Simulated {
@@ -211,7 +211,7 @@ fn pair_call(
         check_apple_plugin(session, expected)?;
     }
     plugins::request(session, call, pair::read).map_err(|e| match e {
-        PluginError::Hub(hng_core::hub::plugins::Problem::Refused { message, .. }) => {
+        PluginError::Hub(hng_desktop::hub_plugins::Problem::Refused { message, .. }) => {
             stop(text::pair_failed(Some(&message)))
         }
         other => stop_for(&other, text::Doing::Answer),

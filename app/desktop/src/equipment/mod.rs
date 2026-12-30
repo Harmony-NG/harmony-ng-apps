@@ -11,10 +11,8 @@ mod view;
 use crate::text_field::TextField;
 use archive::{Item, Profile};
 use gpui::{prelude::*, Context, Entity, EventEmitter, Window};
-use hng_core::hub::{
-    plugins::{self as p, Entry, OnHub},
-    remotes::{self as r, Remote},
-};
+use crate::hub_plugins::{self as p, Entry, OnHub};
+use hng_core::hub::remotes::{self as r, Remote};
 pub use io::{supplement_memory, Catalog, Link, PAIR_PLUGIN, SWITCHING};
 pub use simulate::Switched;
 pub use view::page;
