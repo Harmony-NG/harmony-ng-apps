@@ -1,4 +1,4 @@
-//! A device a plugin controls, set up with no web UI (`hng_core::hub::plugins::pair`): its
+//! A device a plugin controls, set up with no web UI (`hng_desktop::hub_plugins::pair`): its
 //! settings, its pairing (a code the device shows, an accept on the device, or the Hub
 //! listening), then the Hub device. Opened after installing a plugin that defines a device, and
 //! from its row in the library.

@@ -299,9 +299,22 @@ impl Companion {
             body = body.child(small("Checking the Hub… Keep Companion open."))
         } else if let Some(c) = &page.catalog {
             if c.offline && !self.demo() {
-                body = body.child(small(
-                    "Marketplace unavailable. Showing built-in and installed plugins.",
-                ))
+                body = body.child(
+                    line()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(small(
+                            "The Hub could not read the official plugin catalog. Check its internet connection and try again. Showing installed plugins.",
+                        ))
+                        .child(button(
+                            "plugins-retry-catalog",
+                            "Try again",
+                            Style::Normal,
+                            !page.busy,
+                            cx,
+                            |this, _, cx| this.fetch_plugins(false, cx),
+                        )),
+                )
             }
             if let Some((e, a)) = &page.confirm {
                 let warning = if *a == Change::Remove {

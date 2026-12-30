@@ -734,7 +734,7 @@ impl Panel {
         }
         if cat.offline {
             list = list.child(note(
-                "The community catalog is offline. Showing built-in and installed plugins.",
+                "The Hub could not read the official plugin catalog. Check its internet connection and refresh. Showing installed plugins.",
             ))
         }
         let kind = if device {

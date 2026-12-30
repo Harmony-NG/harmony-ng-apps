@@ -35,13 +35,16 @@ An app changes no wording and adds no check of its own: it changes this crate.
 Plugins come from the Hub's marketplace (`GET /api/plugins/marketplace`), backed by the signed
 official catalog ([`Harmony-NG/harmony-ng-plugins`](https://github.com/Harmony-NG/harmony-ng-plugins)).
 The Hub verifies the catalog signature (`verified: true`), selects the archive for its own platform,
-checks `min_harmony_version` and capabilities (such as IPv6 for `harmony-matter`), and downloads
-and checks each archive's SHA-256 itself.
+checks `min_harmony_version` and platform in the marketplace, checks capabilities (such as IPv6 for
+`harmony-matter`) during installation, and downloads and checks each archive's SHA-256 itself.
 
 The apps ship no pinned plugin archives and no fork preview catalog. `harmony-matter` and
 `apple-tv` are accepted solely from the verified official signed catalog (`Source::Official`),
 never from unverified or third-party repositories. After installation, Setup checks that the Hub
-reports the expected enabled, compatible plugin version.
+reports the expected enabled, compatible plugin version. Hubs migrating from older fork firmware
+whose saved repository list still contains the fork catalog must remove the old repository on the
+Hub web UI's Plugins page before updating (do not uninstall the plugin, or its saved pairings are
+deleted).
 
 ## Talking to the Hub (`api`)
 
@@ -126,7 +129,7 @@ file path from `HNG_TEST_PEBBLE_PBW`. Never add the package to the repo.
 
 | Step | Setup app | Phone app |
 |---|---|---|
-| Open | The start screen's "Add plugins to a Hub" (`start_choice`), and "Add plugins? (optional)" at the end of a Hub's install (`after_setup(Computer)`) | When the connected Hub lacks a built-in plugin (`missing`): "Add Matter support" (`missing_offer`); and a plugins page to browse |
+| Open | The start screen's "Add plugins to a Hub" (`start_choice`), and "Add plugins? (optional)" at the end of a Hub's install (`after_setup(Computer)`) | When the connected Hub lacks an official plugin (`missing`): "Add Matter support" (`missing_offer`); and a plugins page to browse |
 | Hub | `which_hub(Computer)`: an address | The Hub the app is connected to |
 | Sign-in | As above | As above |
 | Library | `library_heading`; the Hub and `FREE_FOR_PLUGINS`; one row per entry: its name, `row_line`, its description, `incompatible`, the `install_button` and `REMOVE`; `INSTALLING` or `REMOVING` on the row that runs | The same |

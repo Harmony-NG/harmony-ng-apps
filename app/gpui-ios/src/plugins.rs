@@ -73,9 +73,26 @@ impl Stop {
     }
 }
 
+pub fn has_official_catalog(entries: &[Entry]) -> bool {
+    entries
+        .iter()
+        .any(|e| e.offer.as_ref().is_some_and(|o| o.source == hng_plugins::Source::Official))
+}
+
 /// What the screens say about a request that failed; `doing` finishes "The Hub did not …".
 /// The words are the desktop app's (`stop_for`), with "this computer" read as "this phone".
 pub fn stop_for(error: &PluginError, doing: &str) -> Stop {
+    if let PluginError::Hub(HubError::Status(_, message)) = error {
+        if message
+            .to_ascii_lowercase()
+            .contains("installed plugin has another source")
+        {
+            return Stop::new(
+                "Remove the old plugin repository first",
+                "This plugin was installed from another repository that is still in the Hub’s list. Remove the old repository on the Hub web UI’s Plugins page and try updating again — do not uninstall the plugin, or its saved pairings will be deleted.",
+            );
+        }
+    }
     match error {
         PluginError::Hub(HubError::Unreachable(_) | HubError::Status(502..=504, _)) => {
             Stop::new("Hub unavailable", "Check your connection and try again.")
@@ -201,9 +218,10 @@ pub fn install(hub: &Hub, offer: &Offer) -> Result<(), PluginError> {
     if hng_plugins::fits(offer,current.storage).is_err() {
         return Err(HubError::Bad("Not enough space. Refresh the plugin list.".into()).into());
     }
-    if !hng_plugins::release_library(vec![offer.clone()], &current)
+    let market = market_offers(&hub.get("/api/plugins/marketplace")?);
+    if !hng_plugins::release_library(market, &current)
         .iter()
-        .any(|e| e.id() == offer.id && e.can_install())
+        .any(|e| e.offer.as_ref() == Some(offer) && e.can_install())
     {
         return Err(PluginError::Hub(HubError::Bad(
             "Plugin changed. Refresh the library.".into(),
@@ -248,7 +266,7 @@ pub enum MatterOnHub {
     Installed,
     /// The Hub lacks it and can run it: "Add Matter support".
     Missing(Box<Offer>),
-    /// The Hub lacks it and cannot run it yet (not a v4 fork Hub, no IPv6): why.
+    /// The Hub lacks it and cannot run it yet (for example, an older firmware or unsupported platform): why.
     CannotRun(String),
 }
 
@@ -662,6 +680,23 @@ mod tests {
         .unwrap();
         assert_eq!(on.plugins[0].version, "0.3.0");
         assert_eq!(on.storage.unwrap().free_bytes, 1_900_000);
+    }
+
+    #[test]
+    fn official_catalog_and_other_source_recovery() {
+        let hub: OnHub = serde_json::from_str(r#"{"plugins":[]}"#).unwrap();
+        assert!(!has_official_catalog(&hng_plugins::release_library(vec![], &hub)));
+        let mut off = offer("apple-tv", "1.1.4");
+        off.source = hng_plugins::Source::Official;
+        assert!(has_official_catalog(&hng_plugins::release_library(vec![off], &hub)));
+
+        let err = PluginError::Hub(HubError::Status(
+            409,
+            "Installed plugin has another source".into(),
+        ));
+        let stop = stop_for(&err, "install it");
+        assert!(stop.title.contains("old plugin repository"));
+        assert!(stop.detail.contains("do not uninstall") && stop.detail.contains("pairings"));
     }
 }
 

@@ -666,6 +666,41 @@ impl HngApp {
                     .child(div().flex_1().min_w_0().child(ui::subtitle(notice.clone()))),
             );
         }
+        if p.on_hub.is_some() && !plugins::has_official_catalog(&p.entries) {
+            let detail = if p.kind.is_none() && !p.all {
+                "The Hub could not read the official plugin catalog. Check its internet connection and try again. Hubs on older fork firmware need official Harmony-NG firmware for Matter and Apple TV."
+            } else {
+                "The Hub could not read the official plugin catalog. Check its internet connection and try again."
+            };
+            body = body.child(
+                card()
+                    .child(ui::subtitle(detail))
+                    .child(
+                        ui::button("plugins-retry-catalog", "Try again", Tone::Tonal).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.look_for_plugins(cx)),
+                        ),
+                    ),
+            );
+        } else if p.on_hub.is_some()
+            && p.kind.is_none()
+            && !p.all
+            && !p
+                .entries
+                .iter()
+                .any(|e| e.id() == hng_plugins::matter::MATTER_ID)
+        {
+            body = body.child(
+                card()
+                    .child(ui::subtitle(
+                        "The Hub read the official plugin catalog but did not list Matter. Hubs on older fork firmware need official Harmony-NG firmware for Matter and Apple TV.",
+                    ))
+                    .child(
+                        ui::button("plugins-retry-catalog", "Try again", Tone::Tonal).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.look_for_plugins(cx)),
+                        ),
+                    ),
+            );
+        }
         let action = p
             .on_hub
             .as_ref()

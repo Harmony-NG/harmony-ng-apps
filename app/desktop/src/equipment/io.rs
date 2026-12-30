@@ -85,6 +85,9 @@ impl Link {
             answer.map_err(|e|match e{
                 p::PluginError::Hub(api::Problem::Refused{status:409,..}) if position=>SWITCHING,
                 p::PluginError::Hub(api::Problem::Refused{status:409,..}) if pairing=>PAIR_PLUGIN,
+                p::PluginError::Hub(api::Problem::Refused{message,..})
+                    if message.to_ascii_lowercase().contains("installed plugin has another source") =>
+                    "This plugin was installed from another repository that is still in the Hub’s list. Remove the old repository on the Hub web UI’s Plugins page and try updating again — do not uninstall the plugin, or its saved pairings will be deleted.",
                 p::PluginError::Hub(api::Problem::Refused{status:409,..})=>"This item is busy or in use. Check devices, activity steps and button bindings first.",
                 _=>"The Hub couldn’t complete the request. Check the connection and administrator sign-in."
             }.into())
@@ -190,8 +193,10 @@ impl Link {
             })?;
         }
         let offers = raw.and_then(|v| api::read_marketplace(200, v.to_string().as_bytes()).ok());
-        let offline = offers.is_none();
         let entries = p::release_library(offers.unwrap_or_default(), &installed);
+        let offline = !entries
+            .iter()
+            .any(|e| e.offer.as_ref().is_some_and(|o| o.source == p::Source::Official));
         Ok(Catalog {
             installed,
             entries,

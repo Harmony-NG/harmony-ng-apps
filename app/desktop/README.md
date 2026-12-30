@@ -385,14 +385,14 @@ over the network, with this computer's SSH key:
 | 2. Recover | Done: the ways this Hub can have, with the backups this computer holds for it, newest first: put back a setup backup (`hng_core::hub::setup_restore`, optionally with the network settings), go back to the Logitech firmware from the partitions the switch saved (`hng_core::hub::rollback`, about 20 minutes), put back the Bluetooth settings files a factory reset erased, from the same partitions or a `root.bin` the owner chooses (`hng_core::hub::bt_firmware`, offered only when one is missing), or put back the Logitech setup on a Hub on the Logitech firmware that answers SSH (`hng_core::hub::restore_stock`, Dropbear kept) |
 | 3. Done | Done: what was done, from which backup, and the web UI when Harmony-NG answers |
 
-The plugin library (`src/plugins.rs` for the screens and the work, `hng_core::hub::plugins` for the
+The plugin library (`src/plugins.rs` for the screens and the work, `hng_desktop::hub_plugins` for the
 Hub's REST API over the calls, checks, catalog and wording of `app/plugins`, the crate shared with
 the phone app: `docs/PLUGIN_LIBRARY.md`) works over the network, with the Hub's admin account; no SSH key is needed:
 
 | Step | Screen |
 |---|---|
 | 1. Hub | Done: as above; Continue reads the Hub's sign-in state (`GET /api/auth/me`) |
-| 2. Plugins | Done: a Hub with its sign-in off is offered to turn it on, with an admin account made here (the Hub installs plugins only with sign-in on, since a plugin runs as root); a Hub with it on asks for the account. Setup clears the password fields after use. A one-time session stays in memory. On Windows you can opt into remembering a separate, revocable grant in Credential Manager. Then the library: the Hub's official signed plugin catalog (including Apple TV and the separately displayed Matter bridge), any other configured Hub repositories, and installed plugins missing from the catalog, each with Install, Update or Remove. Free space for plugins is shown, and an install that would not fit (its unpacked size and the Hub's 256 KB reserve) is stopped before anything is sent. The Hub downloads the archive itself and checks it |
+| 2. Plugins | Done: a Hub with its sign-in off is offered to turn it on, with an admin account made here (the Hub installs plugins only with sign-in on, since a plugin runs as root); a Hub with it on asks for the account. Setup clears the password fields after use. A one-time session stays in memory. On Windows you can opt into remembering a separate, revocable grant in Credential Manager. Then the library: the Hub's official signed plugin catalog (including Apple TV and the separately displayed Matter bridge), any other configured Hub repositories, and installed plugins missing from the catalog, each with Install, Update or Remove. Free space for plugins is shown; when the catalog provides `unpacked_bytes`, an install that would not fit (its unpacked size and the Hub's 256 KB reserve) is stopped before anything is sent, and otherwise the Hub checks space before installing. The Hub downloads the archive itself and checks it |
 | 3. Done | Check what was installed. Use the separate Matter screen for home apps. |
 
 The remotes screen (`src/remotes.rs` for the screen, `src/remote_art.rs` for the drawings,
@@ -542,7 +542,7 @@ web interface first. Installing, updating and removing Matter are on this screen
   Setup withholds the original code until all pairings are gone. To add another app, get a
   sharing code from the connected home app. Removing Matter deletes its stored data and pairings.
 
-Matter 0.3.1 requests
+The Matter bridge requests
 IPv6 from the Hub when it starts. Setup checks for an IPv6 address on a network
 interface and verifies the bridge owns its UDP 5540 socket before offering a
 QR code. If Wi-Fi is still reconnecting, wait a few seconds and choose
