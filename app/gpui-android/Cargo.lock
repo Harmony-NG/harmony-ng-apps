@@ -1823,7 +1823,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -1885,7 +1885,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -1896,7 +1896,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1906,7 +1906,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1923,7 +1923,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -1939,7 +1939,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_android"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "android-activity",
  "anyhow",
@@ -1957,7 +1957,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "anyhow",
  "async-task",
@@ -1995,7 +1995,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2016,7 +2016,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2042,7 +2042,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2081,7 +2081,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2110,7 +2110,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2140,7 +2140,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2148,7 +2148,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2164,7 +2164,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2190,7 +2190,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "async-task",
  "backtrace",
@@ -2204,7 +2204,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "schemars",
  "serde",
@@ -2214,7 +2214,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "heapless",
  "rayon",
@@ -2223,7 +2223,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/theoparis/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
+source = "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2"
 dependencies = [
  "anyhow",
  "log",

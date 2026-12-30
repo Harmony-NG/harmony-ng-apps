@@ -38,7 +38,17 @@ class NativeApps(unittest.TestCase):
                 if name == "gpui-ios":
                     gpui = [p for p in packages if p["name"] == "gpui"]
                     self.assertEqual(len(gpui), 1)
+                    self.assertTrue(
+                        gpui[0]["source"].startswith("git+https://github.com/Harmony-NG/gpui?")
+                    )
                     self.assertTrue(gpui[0]["source"].endswith("#" + SOURCE["gpui_ios_revision"]))
+                elif name == "gpui-android":
+                    gpui = [p for p in packages if p["name"] == "gpui"]
+                    self.assertEqual(len(gpui), 1)
+                    self.assertEqual(
+                        gpui[0]["source"],
+                        "git+https://github.com/Harmony-NG/gpui?rev=16dce0b1ea4dd2328a11deb06196217edac3b2a2#16dce0b1ea4dd2328a11deb06196217edac3b2a2",
+                    )
 
     def test_local_cargo_paths_stay_in_this_checkout(self):
         manifests = subprocess.check_output(
