@@ -4,7 +4,7 @@ default-members = ["."]
 resolver = "3"
 
 [workspace.dependencies]
-gpui = { git = "https://github.com/theoparis/gpui", rev = "16dce0b1ea4dd2328a11deb06196217edac3b2a2", default-features = false }
+gpui = { git = "https://github.com/Harmony-NG/gpui", rev = "16dce0b1ea4dd2328a11deb06196217edac3b2a2", default-features = false }
 hng-android-platform = { path = "platform" }
 hng-core = { git = "https://github.com/avias8/harmony-ng", rev = "e2435111e81c526d85ae061bca259e4a7e1883ed", features = ["stock-export-preview", "remote-update-only"] }
 hng-desktop = { path = "desktop" }
@@ -40,8 +40,8 @@ hng-android-platform = { workspace = true, optional = true }
 hng-desktop = { workspace = true, optional = true }
 hng-setup = { path = "setup", optional = true }
 hng-companion = { path = "companion", optional = true }
-gpui_platform = { git = "https://github.com/theoparis/gpui", rev = "16dce0b1ea4dd2328a11deb06196217edac3b2a2", default-features = false }
-gpui_platform_android = { git = "https://github.com/theoparis/gpui", rev = "16dce0b1ea4dd2328a11deb06196217edac3b2a2", default-features = false }
+gpui_platform = { git = "https://github.com/Harmony-NG/gpui", rev = "16dce0b1ea4dd2328a11deb06196217edac3b2a2", default-features = false }
+gpui_platform_android = { git = "https://github.com/Harmony-NG/gpui", rev = "16dce0b1ea4dd2328a11deb06196217edac3b2a2", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dev-dependencies]
 hng-remotes = { git = "https://github.com/avias8/harmony-ng", rev = "e2435111e81c526d85ae061bca259e4a7e1883ed" }
